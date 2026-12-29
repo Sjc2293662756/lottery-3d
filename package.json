@@ -16,7 +16,7 @@
     "build:events": "tsc --noEmit && vite build --mode events --base / --outDir dist-events",
     "events": "node server/events.mjs",
     "test:events": "node --test server/events.check.mjs",
-    "e2e:events": "node --test server/events.browser.mjs",
+    "e2e:events": "node --test --test-concurrency=1 server/events.browser.mjs server/scenes.browser.mjs",
     "test:meeting": "node --test server/meeting.check.mjs",
     "e2e:meeting": "node --test server/meeting.browser.mjs",
     "build": "tsc --noEmit && vite build",

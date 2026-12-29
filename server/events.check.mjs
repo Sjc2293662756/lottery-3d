@@ -2,6 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fixture } from './event-fixture.mjs'
 import { token } from './db.mjs'
+import { DatabaseSync } from 'node:sqlite'
+import { join } from 'node:path'
+import { migrate } from './migrate.mjs'
 
 test('后台场景按活动和奖项 ID 隔离，支持复制、重排、移除及版本冲突保护', async t => {
   const { admin, client } = await fixture(t)
@@ -34,9 +37,6 @@ test('后台场景按活动和奖项 ID 隔离，支持复制、重排、移除�
   await admin(path+'/configure', { version: ordered.version, title: e.title, prizes: [a] })
   assert.deepEqual((await read()).appearance.sceneByPrize, {})
 })
-import { DatabaseSync } from 'node:sqlite'
-import { join } from 'node:path'
-import { migrate } from './migrate.mjs'
 
 test('旧库迁移、旧中奖码、重复导入和已领奖保护',async t=>{
   const {pool,directory,admin,ids}=await fixture(t)
