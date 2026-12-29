@@ -85,3 +85,52 @@ test('跨活动隔离、并发发号、排除后按冻结映射开奖、核销�
   await devices[0].device('screen/'+devices[1].id,null,403)
   assert.equal((await phone(devices[0].path)).guest.num,1)
 })
+
+test('角色隔离、导入批次复用、人工发放与结束归档',async t=>{
+  const {admin,client,db}=await fixture(t)
+  const username='staff_'+token(6)
+  const password=token()
+  await admin('accounts',{username,password})
+  const staff=client()
+  try{
+    const {id}=await admin('events',{title:'领奖权限测试',mode:'import'})
+    const path='events/'+id
+    await staff('sessions',{username,password})
+    await staff(path,null,403)
+    await admin(path+'/role',{username,permission:'staff'})
+    assert.equal((await staff(path)).people,undefined)
+    await staff(path+'/open',{},403)
+    const e=(await admin(path)).event
+    const rows=[{name:'同名',employeeId:'001'},{name:'同名',employeeId:'002'}]
+    const preview=await admin(path+'/preview',{...e,rows})
+    const input={...e,rows,batch:preview.batch,requestId:token()}
+    await admin(path+'/import',input)
+    await admin(path+'/import',input)
+    const loaded=await admin(path)
+    assert.equal(loaded.people.length,2)
+    await admin(path+'/open',loaded.event)
+    await admin(path+'/lock',{...(await admin(path)).event,count:2})
+    const device=client()
+    await device('pair',await admin(path+'/pair',{}))
+    const screen='screen/'+id+'/'
+    const stage=await device(screen+'snapshot',{})
+    const base={epoch:stage.epoch,runId:stage.id,revision:1,binding:token()}
+    await device(screen+'bind',base)
+    const result={...base,base:0,revision:2,logLength:1,winners:[{drawIndex:0,pid:loaded.people[1].id,prizeId:e.prizes[0].id}]}
+    await device(screen+'results',result)
+    const lookup={eventId:id,manual:true,num:2}
+    const award=await staff('claims',lookup)
+    const claim={...lookup,confirm:true,requestId:token(),awardId:award.id}
+    await staff('claims',claim)
+    await staff('claims',claim)
+    await admin(path+'/finish',{...(await admin(path)).event,reason:'已完成'})
+    await admin(path+'/archive',{...(await admin(path)).event,reason:'已对账'})
+    await admin(path+'/participant',{name:'迟到'},409)
+    await admin('accounts',{username,enabled:false})
+    await staff(path,null,401)
+  }finally{
+    await db.run('DELETE FROM sessions WHERE username=?',username)
+    await db.run('DELETE FROM event_roles WHERE username=?',username)
+    await db.run('DELETE FROM accounts WHERE username=?',username)
+  }
+})
