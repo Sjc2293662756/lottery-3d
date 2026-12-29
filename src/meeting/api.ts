@@ -1,0 +1,51 @@
+export interface Activity {
+  id: string
+  title: string
+  locked: number
+  revision: number
+}
+
+export interface Guest {
+  num: number
+  name: string
+  employeeId?: string | null
+  department?: string
+  avatar?: string
+  wish?: string
+  approved?: number
+  prize?: string
+  claim?: string
+  redeemed?: number
+}
+
+export const numberOf = (num: number) => String(num).padStart(4, '0')
+export const displayName = (p: Guest) => p.name + ' · ' + numberOf(p.num)
+export const query = new URLSearchParams(location.search)
+export const meetingId = query.get('id') ?? ''
+export const meetingPage = query.get('meet')
+export const route = (page: string, id = '') => location.origin + '/?meet=' + page + (id ? '&id=' + encodeURIComponent(id) : '')
+
+export class RequestError extends Error {
+  constructor(message: string, public status: number) { super(message) }
+}
+export async function request<T>(path: string, data?: object): Promise<T> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15000)
+  try {
+    const res = await fetch('/api/' + path, {
+      cache: 'no-store', signal: controller.signal,
+      ...(data ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : {}),
+    })
+    if (!res.headers.get('content-type')?.includes('application/json')) throw new Error('签到服务未启动，请使用联机服务地址')
+    const result = await res.json()
+    if (!res.ok) throw new RequestError(result.error, res.status)
+    return result
+  } catch (error) {
+    if (error instanceof TypeError || controller.signal.aborted) throw new Error('无法连接签到服务，请检查网络', { cause: error })
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
+}
+export const roster = (id: string) => request<{ event: Activity; people: Guest[] }>('admin/roster?id=' + encodeURIComponent(id))
+
