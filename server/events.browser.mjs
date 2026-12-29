@@ -4,7 +4,7 @@ import {mkdirSync} from 'node:fs'
 import {fixture} from './event-fixture.mjs'
 
 test('三端联调：建场、配对、签到、名单过滤、开奖、核销、导入与活动隔离',{timeout:180000},async t=>{
-  const {origin,username,password,ids,admin,db}=await fixture(t)
+  const {origin,username,password,ids,admin,db}=await fixture(t,{now:()=>1800000000000})
   const browser=await chromium.launch()
   t.after(()=>browser.close())
   mkdirSync('.playwright/events',{recursive:true})
@@ -186,6 +186,7 @@ test('三端联调：建场、配对、签到、名单过滤、开奖、核销�
     await shot(worker,'claim-ready')
     await press(worker,'确认发放并核销')
     await expect(worker.getByRole('status')).toContainText('已核销')
+    await expect(worker.locator('.verify-person')).toContainText('技术部')
     await expect(confirmAward).toHaveCount(0)
     await shot(worker,'claim-done')
     await expect(people[2].getByText('奖品已领取')).toBeVisible({timeout:10000})

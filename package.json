@@ -18,7 +18,7 @@
     "events": "node server/events.mjs",
     "test:events": "node --test --test-concurrency=1 server/events.check.mjs server/operations.check.mjs",
     "load:events": "node server/load.mjs",
-    "e2e:events": "node --test --test-concurrency=1 server/events.browser.mjs server/scenes.browser.mjs",
+    "e2e:events": "node --test --test-concurrency=1 server/events.browser.mjs server/scenes.browser.mjs server/operations.browser.mjs",
     "test:meeting": "node --test server/meeting.check.mjs",
     "e2e:meeting": "node --test server/meeting.browser.mjs",
     "build": "tsc --noEmit && vite build",

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QRCodeSVG } from 'qrcode.react'
-import { eventsMode, meetingId, meetingPage, numberOf, request, requestId, RequestError, route } from './api'
+import { ConnectionError, media, eventsMode, meetingId, meetingPage, numberOf, request, requestId, RequestError, route } from './api'
 import type { Activity, Guest } from './api'
 import './portal.scss'
 
@@ -51,8 +51,10 @@ function useLive<T>(path: string, interval = 3000) {
       }
       if (!stopped && interval) timer = window.setTimeout(poll, interval)
     }
+    const wake = () => { if (!document.hidden && interval) setVersion(v => v + 1) }
+    document.addEventListener('visibilitychange',wake)
     void poll()
-    return () => { stopped = true; clearTimeout(timer) }
+    return () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange',wake) }
   }, [path, interval, version])
   return { data, error, login, refresh: () => setVersion(v => v + 1) }
 }
@@ -109,6 +111,10 @@ function Redeem() {
   }
   return <Panel><h1>奖品核销</h1>
     <div className="claim-review">
+      {p?.eventId && <div className="verify-person">
+        {p.avatar ? <img src={media(p.eventId,p.avatar)} alt="嘉宾头像"/> : <span>{Array.from(p.name)[0]}</span>}
+        <p>{p.department || '未填写部门'}<br/>请当面核对本人和奖品</p>
+      </div>}
       {p && <><h2>{p.name} · {numberOf(p.num)}</h2><div className="big">{p.prize}</div></>}
       {p?.redeemed ? <p role="status">已核销 · {new Date(p.redeemed).toLocaleString()}</p> :
         blocked ? <>
@@ -136,6 +142,38 @@ async function photo(file: File) {
   } catch { throw new Error('无法读取头像，请换一张图片') } finally { URL.revokeObjectURL(img.src) }
 }
 
+function RecoverTicket(){
+  const action=useAction()
+  return <Panel><h1>找回签到凭证</h1><p>请确认已由工作人员核对身份。找回后原设备的个人票和领奖码失效。</p>
+    <button disabled={action.busy} onClick={()=>void action.run(async()=>{
+      await request('v1/public/'+meetingId+'/recover',{key:code.slice(8)})
+      location.replace(location.pathname)
+    })}>确认在本机领取</button><ErrorText text={action.error}/></Panel>
+}
+
+function PrizeTicket({award,offline}:{award:Guest;offline:boolean}){
+  const [remaining,setRemaining]=useState(0)
+  useEffect(()=>{
+    if(!award.validFor)return
+    const until=Date.now()+award.validFor
+    const tick=()=>setRemaining(Math.max(0,Math.ceil((until-Date.now())/1000)))
+    const timer=setInterval(tick,250)
+    const first=setTimeout(tick,0)
+    return ()=>{clearInterval(timer);clearTimeout(first)}
+  },[award.validFor])
+  return <section className="prize-ticket">
+    {award.title && <small>{award.title}</small>}
+    <h2>恭喜获得 {award.prize}</h2>
+    {award.redeemed?<p>奖品已领取</p>:offline?<p>正在等待重新连接，暂不显示领奖码</p>:
+      !award.claim?<p>{award.blocked||'请等待现场核对后再领取'}</p>:
+        award.validFor && remaining===0?<p>正在刷新领奖码…</p>:<>
+          <QR url={route('redeem')+'#'+award.claim}/>
+          {!!award.validFor && <p>动态码 · 剩余 {remaining} 秒</p>}
+          <p>仅向核销人员出示此码，请勿转发</p>
+        </>}
+  </section>
+}
+
 function Join() {
   const endpoint='v1/public/'+encodeURIComponent(meetingId)
   const state = useLive<{ title: string; locked: number; guest?: Guest; status?:string; mode?:string }>(eventsMode?endpoint:'me?id=' + encodeURIComponent(meetingId))
@@ -154,7 +192,15 @@ function Join() {
     const form = new FormData(e.currentTarget)
     void action.run(async () => {
       const avatar = await photo(form.get('avatar') as File)
-      await request(eventsMode?endpoint+'/checkins':'checkin', { ...Object.fromEntries(form), avatar, id: meetingId, requestId:nonce })
+      for(let attempt=0;;attempt++){
+        try{
+          await request(eventsMode?endpoint+'/checkins':'checkin', { ...Object.fromEntries(form), avatar, id: meetingId, requestId:nonce })
+          break
+        }catch(err){
+          if(!eventsMode || !(err instanceof ConnectionError) || attempt>=3 || !navigator.onLine) throw err
+          await new Promise(resolve=>setTimeout(resolve,200*(attempt+1)+Math.random()*800))
+        }
+      }
       state.refresh()
     })
   }
@@ -162,8 +208,8 @@ function Join() {
     <ErrorText text={action.error || state.error} />
     {p ? <div className="receipt" aria-live="polite">
       <p>{p.name}，签到成功</p><div className="stub"><small>我的幸运号</small><strong>{numberOf(p.num)}</strong></div>
-      {p.eligible===0 ? <p>未列入抽奖范围，请联系工作人员核对。</p> : p.prize ? <><h2>恭喜获得 {p.prize}</h2>{p.redeemed ? <p>奖品已领取</p> : !p.claim || state.error ? <p>{state.error ? '正在等待重新连接，暂不显示领奖码' : p.blocked || '请等待现场核对后再领取'}</p> :
-        <><QR url={route('redeem') + '#' + p.claim} /><p>仅向核销人员出示此码，请勿转发</p></>}</> :
+      {p.eligible===0 ? <p>未列入抽奖范围，请联系工作人员核对。</p> : p.prize ?
+        (p.awards || [p]).map(award=><PrizeTicket key={award.id || 'single'} award={award} offline={!!state.error}/>) :
         <p>请保留本页，中奖后会自动显示领奖码。也可以在原微信里重新扫码查看。</p>}
     </div> : data && (data.status==='draft' ? <p>签到尚未开放</p> : data.mode==='import' ? <p>本场采用导入名单，请联系工作人员</p> : data.locked ? <p>签到已截止</p> : <form onSubmit={submit}>
       <label>姓名 <em>必填</em><input name="name" autoComplete="name" required maxLength={24} placeholder="怎么称呼你？" /></label>
@@ -267,6 +313,6 @@ function Pair() {
 document.title = ({ admin: '签到管理', join: '微信签到', wall: '签到墙', redeem: '领奖核销' } as Record<string, string>)[meetingPage!]
 createRoot(document.getElementById('app')!).render(
   eventsMode && !meetingId ? meetingPage==='wall'? <Pair/> : <Panel><h1>微信签到</h1><p>请扫描会场大屏上的签到二维码。</p></Panel> :
-  meetingPage === 'join' ? <Join /> : meetingPage === 'wall' ? <WelcomeWall login={eventsMode?<Pair/>:<Login />} /> : meetingPage === 'redeem' ? <Redeem /> : <Admin />,
+  meetingPage === 'join' ? eventsMode && code.startsWith('recover=') ? <RecoverTicket/> : <Join /> : meetingPage === 'wall' ? <WelcomeWall login={eventsMode?<Pair/>:<Login />} /> : meetingPage === 'redeem' ? <Redeem /> : <Admin />,
 )
 

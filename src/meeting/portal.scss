@@ -63,6 +63,9 @@ body {
   .stub strong, .big { display: block; font: bold 48px/1.4 system-ui; color: var(--gold); letter-spacing: .08em; }
   .receipt { text-align: center; }
   .receipt .qr { margin-block: 0; }
+  .prize-ticket { display:grid; gap:12px; justify-items:center; }
+  .verify-person { display:flex; gap:14px; align-items:center; }
+  .verify-person img,.verify-person span { width:62px; height:62px; border-radius:50%; background:#8f4656; display:grid; place-items:center; font-size:26px; object-fit:cover; }
 }
 .admin {
   aside { align-self: start; }

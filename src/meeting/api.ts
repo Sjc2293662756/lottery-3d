@@ -11,6 +11,10 @@ export interface Activity {
 }
 
 export interface Guest {
+  awards?:Guest[]
+  eventId?:string
+  validFor?:number
+  title?:string
   id?: string
   state?: string
   eligible?: number
