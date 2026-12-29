@@ -6,7 +6,7 @@ import { toggleDraw, isSpinning, tableShow, showStageLayout } from '../core/lott
 import { startShowcase, stopShowcase, isShowcaseActive } from '../core/lottery-showcase'
 import { getStageAppearance } from '../core/stage-appearance'
 import { voidWinner, undoLastDraw } from '../core/lottery-algorithm'
-import { gate } from '../core/scope'
+import { gate, screenId } from '../core/scope'
 import { exportWinnersPoster } from '../core/poster'
 import { createWinnerLabeler } from '../core/participant-identity'
 import { setCardPrizeMark } from '../3d/3d-card-element'
@@ -15,6 +15,10 @@ import { toast, appConfirm } from './feedback'
 import { bus } from '../core/event-bus'
 import type { Card } from '../core/lottery-types'
 import './lottery-action.scss'
+
+function returnToIdle() {
+  return screenId ? showStageLayout(getStageAppearance().idleLayout) : tableShow()
+}
 
 async function handleUndo() {
   if (STATUS.getStatus() !== STATUS.WAIT_LOTTERY) {
@@ -33,7 +37,7 @@ async function handleUndo() {
   const ids = lotteryConfig.getCurrentPrize(last.prizeId)?.cardListWin.filter(c => last.winnerIds.includes(c.id)).map(c => c.id) || []
   if (await gate.correct(ids, () => !!undoLastDraw())) {
     ids.forEach(id => setCardPrizeMark(id, false)) // 卡片墙去染色
-    await tableShow() // 撤下已作废的中奖镜头和标题
+    await returnToIdle() // 撤下已作废的中奖镜头和标题
     toast('已撤销最近一轮抽奖')
   }
 }
@@ -82,7 +86,7 @@ export default function LotteryAction({ cardScene = true, openScenes }: { cardSc
       setCardPrizeMark(voidTarget.card.id, false) // 卡片墙去掉中奖染色
     }
     setVoidTarget(null)
-    if (ok) await tableShow()
+    if (ok) await returnToIdle()
   }
 
   const [showcaseOn, setShowcaseOn] = useState(isShowcaseActive())
@@ -117,12 +121,12 @@ export default function LotteryAction({ cardScene = true, openScenes }: { cardSc
           {spinning ? '停 !' : phase === 'preparing' ? '准备中…' : phase === 'revealing' ? '揭晓中…' : phase === 'transitioning' ? '调整中…' : phase === 'init' ? '舞台加载中…' : '开始抽奖'}
         </button>
         <div className="secondary-actions">
-          {(cardScene || phase === 'presenting') && <button className="icon-action" title={cardScene ? '平铺展示全部卡片' : '回到待机舞台'} onClick={tableShow}>
+          {((cardScene && !screenId) || phase === 'presenting') && <button className="icon-action" title={cardScene && !screenId ? '平铺展示全部卡片' : '回到待机舞台'} onClick={returnToIdle}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" />
               <rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
             </svg>
-            <span>{cardScene ? '展示全部' : '回到待机'}</span>
+            <span>{cardScene && !screenId ? '展示全部' : '回到待机'}</span>
           </button>}
           <button className="icon-action" title="查看中奖名单（可作废补抽）" onClick={() => setShowAllWinUserPanel(true)}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -131,7 +135,7 @@ export default function LotteryAction({ cardScene = true, openScenes }: { cardSc
             </svg>
             <span>展示中奖</span>
           </button>
-          {cardScene ? <button className={'icon-action' + (showcaseOn ? ' active' : '')} title="待机时自动循环球体/螺旋/网格/平铺布局" onClick={toggleShowcase}>
+          {openScenes && (cardScene ? <button className={'icon-action' + (showcaseOn ? ' active' : '')} title="待机时自动循环球体/螺旋/网格/平铺布局" onClick={toggleShowcase}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M21 2v6h-6" /><path d="M3 12a9 9 0 0 1 15-6.7L21 8" /><path d="M3 22v-6h6" /><path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
             </svg>
@@ -141,7 +145,7 @@ export default function LotteryAction({ cardScene = true, openScenes }: { cardSc
               <rect x="3" y="4" width="18" height="16" rx="3" /><path d="M4 17l5-6 4 4 3-3 5 5" /><circle cx="15" cy="9" r="1" />
             </svg>
             <span>切换场景</span>
-          </button>}
+          </button>)}
           <button className="icon-action" disabled={drawBusy || spinning} title="撤销最近一轮抽奖，名额退回可重抽" onClick={handleUndo}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M9 14L4 9l5-5" /><path d="M4 9h11a6 6 0 0 1 0 12h-4" />

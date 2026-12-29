@@ -8,14 +8,11 @@ import { ensureSeedCommit } from '../views/lottery/core/lottery-fairness'
 import { makeConfigApplication } from '../views/lottery/core/config-apply'
 import { planProgressRestore } from '../views/lottery/core/progress-restore'
 import { loadUserConfig, type PrizeConfig } from '../views/lottery/core/config-store'
-import { isSceneId } from '../views/lottery/stage/catalog'
-import { updateStageAppearance } from '../views/lottery/core/stage-appearance'
-import { applyTheme, THEMES } from '../views/lottery/core/lottery-theme'
-import { setMusicPreset, isMusicPresetId } from '../views/lottery/core/lottery-music'
+import { applyEventAppearance } from './event-appearance'
+import type { Look } from './client'
 import status from '../views/lottery/core/lottery-status'
 import { media, displayName, request, RequestError } from '../meeting/api'
 
-interface Look {theme:string;sceneId:string;music:string}
 interface Run {
   id:string; epoch:number; revision:number; binding:string|null
   snapshot:{title:string;members:{id:string;num:number;name:string;avatar?:string}[];prizes:(PrizeConfig & {id:string})[]}
@@ -40,12 +37,6 @@ async function asset(id?:string) {
     reader.onerror=()=>reject(new Error('图片加载失败'))
     reader.readAsDataURL(blob)
   })
-}
-function appearance(look:Look){
-  const theme=THEMES.find(t=>t.id===look.theme)
-  if(theme) applyTheme(theme.id)
-  if(isSceneId(look.sceneId)) updateStageAppearance({sceneId:look.sceneId})
-  if(isMusicPresetId(look.music)) setMusicPreset(look.music)
 }
 
 async function prepare(active:()=>boolean) {
@@ -84,7 +75,7 @@ async function prepare(active:()=>boolean) {
   run.binding=lottery.seedCommit
   if(!offline) await post('bind',{runId:run.id,epoch:run.epoch,binding:run.binding,revision:record.revision})
   if(!active())return
-  appearance(run.appearance)
+  applyEventAppearance(run.appearance, prizes)
   localStorage.setItem(cacheKey,JSON.stringify(run))
   return run
 }
@@ -131,9 +122,11 @@ function connect(run:Run) {
       run.correction=state.correction
       if(status.isWait()){
         if(JSON.stringify(run.appearance)!==JSON.stringify(state.appearance)){
-          appearance(state.appearance)
+          applyEventAppearance(state.appearance,run.snapshot.prizes)
           run.appearance=state.appearance
-          toast('后台已更新舞台外观，可刷新应用最新场景')
+          // 即使没有新中奖也要更新离线副本，断网刷新不能回到旧场景。
+          try { localStorage.setItem(cacheKey, JSON.stringify(run)) }
+          catch { toast('场景已切换，但未能缓存，请检查本机存储空间') }
         }
         await send()
       }

@@ -151,7 +151,7 @@ export default function Lottery() {
               <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
             </svg>
           </button>
-          <button
+          {!screenId && <button
             type="button"
             className={'hud-btn appearance-btn' + (showAppearance ? ' open' : '')}
             data-label="舞台外观"
@@ -170,7 +170,7 @@ export default function Lottery() {
               <circle cx="6.5" cy="12.5" r="1" fill="currentColor" stroke="none" />
               <path d="M12 2a10 10 0 0 0 0 20c1.4 0 2.5-1.1 2.5-2.5 0-.6-.2-1.2-.6-1.6-.4-.4-.6-1-.6-1.6 0-1.4 1.1-2.5 2.5-2.5H18a4 4 0 0 0 4-4c0-4.4-4.5-7.8-10-7.8Z" />
             </svg>
-          </button>
+          </button>}
           {!rehearsal && !screenId && (
             <button
               type="button"
@@ -311,7 +311,7 @@ export default function Lottery() {
         </div>
       </div>
 
-      {showAppearance && <LotteryAppearanceDrawer cardScene={cardScene} onClose={() => setShowAppearance(false)} />}
+      {!screenId && showAppearance && <LotteryAppearanceDrawer cardScene={cardScene} onClose={() => setShowAppearance(false)} />}
       {showPreflight && <LotteryPreflight onClose={() => setShowPreflight(false)} controlConnected={controlConnected} />}
       {showConfig && <LotteryConfigPanel onClose={() => setShowConfig(false)} controlConnected={controlConnected} />}
       {showFairness && <LotteryFairness onClose={() => setShowFairness(false)} controlConnected={controlConnected} />}
@@ -321,7 +321,7 @@ export default function Lottery() {
       <div className="lottery-content">
         <LotteryPrize />
         <Lottery3d cardScene={cardScene} onScene={setScene} />
-        <LotteryAction cardScene={cardScene} openScenes={() => setShowAppearance(v => !v)} />
+        <LotteryAction cardScene={cardScene} openScenes={screenId ? undefined : () => setShowAppearance(v => !v)} />
       </div>
     </div>
   )

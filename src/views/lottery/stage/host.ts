@@ -6,6 +6,7 @@ import { bus } from '../core/event-bus'
 import type { LotteryConfig } from '../core/lottery-config'
 import { dispatchLotteryCommand, disposeControllerFlow } from '../core/lottery-controller'
 import STATUS from '../core/lottery-status'
+import { screenId } from '../core/scope'
 import { isShowcaseActive, startShowcase, stopShowcase } from '../core/lottery-showcase'
 import { getStageAppearance, sceneForPrize, subscribeStageAppearance, updateStageAppearance } from '../core/stage-appearance'
 import { toast } from '../components/feedback'
@@ -125,6 +126,12 @@ export function mountStage(host: HTMLElement, config: LotteryConfig, onScene: (i
   const unsubscribe = subscribeStageAppearance(() => {
     const previous = prefs
     prefs = getStageAppearance()
+    const layoutChanged = prefs.idleLayout !== previous.idleLayout || prefs.autoShowcase !== previous.autoShowcase
+    if (screenId && !initial && isCardScene(active) && active === preferredScene(config)
+      && layoutChanged && STATUS.getPhase() === 'idle') {
+      stopShowcase({ finish: true })
+      void dispatchLotteryCommand({ action: 'layout', layout: prefs.idleLayout }).then(autoPlay)
+    }
     applyPreferences()
     if (prefs.prizeDock === previous.prizeDock && prefs.actionDock === previous.actionDock) return
     cancelAnimationFrame(refit)
