@@ -123,11 +123,14 @@ export function createMeeting({ file, admin, staff, origin }) {
     check(run('UPDATE guest SET approved=? WHERE num=?', req.body.approved === true ? 1 : 0, req.body.num).changes, '签到记录不存在')
     res.json({})
   })
-  app.get('/api/admin/wall', (_req, res) => {
+  app.get('/api/admin/wall', (req, res) => {
     const event = current()
     check(event, '请先创建活动')
+    // 幸运号只追加。每次只传尚未上墙的头像，祝福单独查询以响应审核和撤下。
     const count = get('SELECT COUNT(*) AS count FROM guest').count
-    const people = all("SELECT num,name,avatar,CASE WHEN approved THEN wish ELSE '' END AS wish FROM guest ORDER BY num DESC LIMIT 48")
+    const after = Number(req.query.after ?? 0)
+    check(Number.isSafeInteger(after) && after >= 0, '无效的签到序号')
+    const people = db.prepare('SELECT num,name,avatar FROM guest WHERE num>? ORDER BY num').all(after)
     res.json({ event, count, people, wishes: all('SELECT num,name,wish FROM guest WHERE approved=1 ORDER BY num DESC LIMIT 16') })
   })
   app.post('/api/admin/lock', (req, res) => {
