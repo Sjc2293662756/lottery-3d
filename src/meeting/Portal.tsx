@@ -91,16 +91,33 @@ function Login() {
 function Redeem() {
   const state = useLive<Guest>(eventsMode?'v1/claims':'redeem', 0)
   const [receipt] = useState(requestId)
+  const [confirmed, setConfirmed] = useState<Guest>()
   const action = useAction()
   if (state.login) return <Login />
-  const p = state.data
-  return <Panel><h1>奖品核销</h1><ErrorText text={state.error || action.error} />
-    {p && <><h2>{p.name} · {numberOf(p.num)}</h2><div className="big">{p.prize}</div>
-      {p.redeemed ? <p>已核销 · {new Date(p.redeemed).toLocaleString()}</p> :
-        <button disabled={action.busy} onClick={() => void action.run(async () => {
-          await request(eventsMode?'v1/claims':'redeem', { code, confirm: true,requestId:receipt,awardId:p.id })
-          state.refresh()
-        })}>确认发放并核销</button>}</>}
+  const p = confirmed ?? state.data
+  const blocked = state.error || action.error || p?.blocked
+  async function confirmAward() {
+    try {
+      const result = await request<Guest>(eventsMode?'v1/claims':'redeem', {
+        code, confirm: true, requestId: receipt, awardId: p?.id,
+      })
+      setConfirmed(result)
+    } catch (error) {
+      if (error instanceof RequestError && error.status < 500) throw error
+      throw new Error('未收到核销回执，请联网后重新查验，避免重复发放。', { cause: error })
+    }
+  }
+  return <Panel><h1>奖品核销</h1>
+    <div className="claim-review">
+      {p && <><h2>{p.name} · {numberOf(p.num)}</h2><div className="big">{p.prize}</div></>}
+      {p?.redeemed ? <p role="status">已核销 · {new Date(p.redeemed).toLocaleString()}</p> :
+        blocked ? <>
+          <ErrorText text={blocked}/>
+          <button className="sub" onClick={() => location.reload()}>重新查验</button>
+        </> : p ? <button disabled={action.busy} onClick={() => void action.run(confirmAward)}>
+          {action.busy ? '正在核销…' : '确认发放并核销'}
+        </button> : <p role="status">正在查验领奖码…</p>}
+    </div>
   </Panel>
 }
 
@@ -145,7 +162,7 @@ function Join() {
     <ErrorText text={action.error || state.error} />
     {p ? <div className="receipt" aria-live="polite">
       <p>{p.name}，签到成功</p><div className="stub"><small>我的幸运号</small><strong>{numberOf(p.num)}</strong></div>
-      {p.eligible===0 ? <p>未列入抽奖范围，请联系工作人员核对。</p> : p.prize ? <><h2>恭喜获得 {p.prize}</h2>{p.redeemed ? <p>奖品已领取</p> : !p.claim || state.error ? <p>请等待现场核对后再领取</p> :
+      {p.eligible===0 ? <p>未列入抽奖范围，请联系工作人员核对。</p> : p.prize ? <><h2>恭喜获得 {p.prize}</h2>{p.redeemed ? <p>奖品已领取</p> : !p.claim || state.error ? <p>{state.error ? '正在等待重新连接，暂不显示领奖码' : p.blocked || '请等待现场核对后再领取'}</p> :
         <><QR url={route('redeem') + '#' + p.claim} /><p>仅向核销人员出示此码，请勿转发</p></>}</> :
         <p>请保留本页，中奖后会自动显示领奖码。也可以在原微信里重新扫码查看。</p>}
     </div> : data && (data.status==='draft' ? <p>签到尚未开放</p> : data.mode==='import' ? <p>本场采用导入名单，请联系工作人员</p> : data.locked ? <p>签到已截止</p> : <form onSubmit={submit}>

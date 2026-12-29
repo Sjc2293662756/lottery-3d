@@ -365,7 +365,8 @@ function Manual({id,run}:{id:string;run:(fn:()=>Promise<unknown>,msg?:string)=>v
     const num=Number(form(ev).num)
     run(async()=>{
       const input={manual:true,eventId:id,num}
-      const win=await api<Award>('claims',input)
+      const win=await api<Award & {blocked?:string}>('claims',input)
+      if(win.blocked)throw new Error(win.blocked)
       if(win.state!=='issued')throw new Error(awardNames[win.state])
       if(!confirm('请核验本人。确认发放 '+win.prize+' 给 '+win.name+'（'+numberOf(win.num)+'）？'))return
       await api('claims',{...input,awardId:win.id,confirm:true,requestId:requestId()})

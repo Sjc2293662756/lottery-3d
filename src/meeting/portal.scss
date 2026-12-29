@@ -50,6 +50,13 @@ body {
   label { display: block; }
   em { font-size: 12px; font-style: normal; color: var(--gold); }
   form, .receipt { display: grid; gap: 18px; }
+  .claim-review {
+    display: grid;
+    gap: 16px;
+    grid-template-columns: minmax(0, 1fr);
+    [role=alert] { background: #ff87751a; border: 1px solid #ff957940; border-radius: 12px; padding: 12px 14px; }
+    [role=status] { color: #a3eace; }
+  }
   summary { color: var(--gold); font-size: 14px; cursor: pointer; }
   details label { margin-top: 14px; font-size: 14px; }
   .stub { border-block: 1px dashed var(--line); text-align: center; padding: 18px; }

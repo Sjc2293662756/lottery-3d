@@ -23,7 +23,8 @@ export interface Guest {
   approved?: number
   prize?: string
   claim?: string
-  redeemed?: number
+  blocked?: string
+  redeemed?: number | string
 }
 
 export const numberOf = (num: number) => String(num).padStart(4, '0')
