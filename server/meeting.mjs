@@ -132,7 +132,9 @@ export function createMeeting({ file, admin, staff, origin }) {
   })
   app.post('/api/admin/lock', (req, res) => {
     eventFor(req.body.id)
-    check(get('SELECT num FROM guest LIMIT 1'), '还没有人签到')
+    const count = get('SELECT COUNT(*) AS count FROM guest').count
+    check(count, '还没有人签到')
+    check(count === req.body.count, '签到人数已有变化，请重新确认', 409)
     run('UPDATE event SET locked=1')
     res.json(current())
   })
