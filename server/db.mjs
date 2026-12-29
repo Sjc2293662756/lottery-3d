@@ -32,7 +32,8 @@ export function poolFor(role = 'app') {
   const key = custom ? publicKeyFile : join(local, 'data', 'public_key.pem')
   return mysql.createPool({
     host, port: port ?? 3306, user, password, database, charset: 'utf8mb4', timezone: 'Z',
-    connectionLimit: 10, queueLimit: 200, connectTimeout: 5000,
+    // 覆盖千人同时打开签到页的短时排队，连接数仍有上限。
+    connectionLimit: 10, queueLimit: 1600, connectTimeout: 5000,
     ...(caFile ? { ssl: { ca: readFileSync(caFile), rejectUnauthorized: true, verifyIdentity: true } } : {}),
     ...(key ? { serverPublicKey: readFileSync(key, 'utf8') } : {}),
   })
