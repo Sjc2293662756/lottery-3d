@@ -102,7 +102,7 @@ test('场景由后台发布，正式展示和独立彩排只读，换场不改�
   await checkScene(wall,'landscape')
   expect(await progress()).toEqual(result)
   await choose('original')
-  await page.locator('.appearance-settings summary').click()
+  await page.getByText('布局与姓名卡动效',{exact:true}).click()
   await page.getByLabel('待机形态').selectOption('grid')
   await page.getByLabel('待机自动轮播').uncheck()
   await publish()
