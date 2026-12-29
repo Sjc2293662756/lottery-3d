@@ -29,6 +29,7 @@ import { isCardScene } from '../stage/catalog'
 import EvolutionPrize from './EvolutionPrize'
 import { preferredScene } from '../stage/host'
 import './lottery.scss'
+import { screenId } from '../core/scope'
 
 function handleOpenControl() {
   if (!openControlWindow()) {
@@ -170,7 +171,7 @@ export default function Lottery() {
               <path d="M12 2a10 10 0 0 0 0 20c1.4 0 2.5-1.1 2.5-2.5 0-.6-.2-1.2-.6-1.6-.4-.4-.6-1-.6-1.6 0-1.4 1.1-2.5 2.5-2.5H18a4 4 0 0 0 4-4c0-4.4-4.5-7.8-10-7.8Z" />
             </svg>
           </button>
-          {!rehearsal && (
+          {!rehearsal && !screenId && (
             <button
               type="button"
               className="hud-btn config-btn"

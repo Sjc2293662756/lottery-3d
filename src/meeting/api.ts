@@ -1,4 +1,9 @@
 export interface Activity {
+  code?: string
+  status?: string
+  mode?: string
+  version?: number
+  appearance?: { logo?: string }
   id: string
   title: string
   locked: number
@@ -6,6 +11,9 @@ export interface Activity {
 }
 
 export interface Guest {
+  id?: string
+  state?: string
+  eligible?: number
   num: number
   name: string
   employeeId?: string | null
@@ -21,9 +29,20 @@ export interface Guest {
 export const numberOf = (num: number) => String(num).padStart(4, '0')
 export const displayName = (p: Guest) => p.name + ' · ' + numberOf(p.num)
 export const query = new URLSearchParams(location.search)
-export const meetingId = query.get('id') ?? ''
-export const meetingPage = query.get('meet')
-export const route = (page: string, id = '') => location.origin + '/?meet=' + page + (id ? '&id=' + encodeURIComponent(id) : '')
+export const eventsMode = import.meta.env.MODE === 'events'
+const [area, key] = location.pathname.split('/').filter(Boolean)
+export const meetingId = eventsMode ? key || '' : query.get('id') ?? ''
+export const meetingPage = eventsMode
+  ? area === 'screen' ? 'wall' : key === 'redeem' ? 'redeem' : 'join'
+  : query.get('meet')
+export const route = (page: string, id = '') => location.origin + (eventsMode
+  ? page === 'join' ? '/h5/'+id : page === 'redeem' ? '/h5/redeem' : page === 'draw' ? '/screen/'+id+'?show=1' : '/'+page
+  : '/?meet=' + page + (id ? '&id=' + encodeURIComponent(id) : ''))
+
+export function requestId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(24)), v=>v.toString(16).padStart(2,'0')).join('')
+}
+export const media = (id:string,key:string) => '/api/v1/media/'+id+'/'+key
 
 export class RequestError extends Error {
   constructor(message: string, public status: number) { super(message) }

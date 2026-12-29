@@ -1,0 +1,202 @@
+import { useEffect, useState } from 'react'
+import Lottery from '../views/lottery/components/Lottery'
+import { toast } from '../views/lottery/components/feedback'
+import { bus } from '../views/lottery/core/event-bus'
+import lottery, { isActivityStale } from '../views/lottery/core/lottery-config'
+import { gate, progressKey, scoped, screenId } from '../views/lottery/core/scope'
+import { ensureSeedCommit } from '../views/lottery/core/lottery-fairness'
+import { makeConfigApplication } from '../views/lottery/core/config-apply'
+import { loadUserConfig, type PrizeConfig } from '../views/lottery/core/config-store'
+import { isSceneId } from '../views/lottery/stage/catalog'
+import { updateStageAppearance } from '../views/lottery/core/stage-appearance'
+import { applyTheme, THEMES } from '../views/lottery/core/lottery-theme'
+import { setMusicPreset, isMusicPresetId } from '../views/lottery/core/lottery-music'
+import status from '../views/lottery/core/lottery-status'
+import { media, displayName, request, RequestError } from '../meeting/api'
+
+interface Look {theme:string;sceneId:string;music:string}
+interface Run {
+  id:string; epoch:number; revision:number; binding:string|null
+  snapshot:{title:string;members:{id:string;num:number;name:string;avatar?:string}[];prizes:(PrizeConfig & {id:string})[]}
+  appearance:Look; correction:{id:string}|null
+}
+const cacheKey=scoped('eventBinding')
+const revealed=scoped('eventRevealed')
+const post=<T,>(op:string,data={})=>request<T>('v1/screen/'+screenId+'/'+op,data)
+const saved=()=>JSON.parse(localStorage.getItem(progressKey)||'null')
+const explain=(e:unknown)=>e instanceof Error?e.message:'服务连接失败'
+
+async function asset(id?:string) {
+  if(!id) return undefined
+  const response=await fetch(media(screenId!,id),{cache:'no-store'})
+  if(!response.ok) throw new Error('素材未能载入，请检查授权和图片')
+  const blob=await response.blob()
+  return new Promise<string>((resolve,reject)=>{
+    const reader=new FileReader()
+    reader.onload=()=>resolve(String(reader.result))
+    reader.onerror=()=>reject(new Error('图片加载失败'))
+    reader.readAsDataURL(blob)
+  })
+}
+function appearance(look:Look){
+  const theme=THEMES.find(t=>t.id===look.theme)
+  if(theme) applyTheme(theme.id)
+  if(isSceneId(look.sceneId)) updateStageAppearance({sceneId:look.sceneId})
+  if(isMusicPresetId(look.music)) setMusicPreset(look.music)
+}
+
+async function prepare(active:()=>boolean) {
+  let run:Run
+  let offline=false
+  try {run=await post<Run>('snapshot')} catch(e) {
+    if(e instanceof RequestError || !localStorage.getItem(cacheKey)) throw e
+    run=JSON.parse(localStorage.getItem(cacheKey)!)
+    offline=true
+  }
+  if(!active()) return
+  const {members,prizes,title}=run.snapshot
+  if(!loadUserConfig()){
+    if(saved() || offline) throw new Error('本机配置缺失，请先核对存档')
+    // 媒体先写入本场 IndexedDB，只有图片和配置均成功后才重新载入。
+    const roster=[]
+    for(const p of members){
+      if(!active())return
+      roster.push({name:displayName(p),avatar:await asset(p.avatar)})
+    }
+    const mapped=await Promise.all(prizes.map(async p=>({name:p.name,count:p.count,everyTimeGet:p.everyTimeGet,presentation:p.presentation,img:await asset(p.img)})))
+    if(active()) await makeConfigApplication(async()=>active())({version:1,headerTitle:title,prizes:mapped,roster})
+    return
+  }
+  if(title!==lottery.headerTitle || members.length!==lottery.cardList.length || members.some((p,i)=>lottery.cardList[i].name!==displayName(p)) ||
+    prizes.length!==lottery.prizeList.length || prizes.some((p,i)=>{
+      const local=lottery.prizeList[i]
+      return local.name!==p.name || local.count!==p.count || local.everyTimeGet!==p.everyTimeGet
+    })) throw new Error('本机与冻结名单或奖项不一致，已停止加载')
+  if(run.binding && run.binding!==lottery.seedCommit) throw new Error('本机没有原抽奖进度，请由负责人恢复原配置和验证文件')
+  if(isActivityStale()) throw new Error('另一窗口已更新进度，请刷新')
+  await ensureSeedCommit()
+  const record=saved()
+  if(!record || record.seedCommit!==lottery.seedCommit || record.revision<run.revision) throw new Error('本机进度落后或无法保存，请核对原始记录')
+  if(!active())return
+  run.binding=lottery.seedCommit
+  if(!offline) await post('bind',{runId:run.id,epoch:run.epoch,binding:run.binding,revision:record.revision})
+  if(!active())return
+  appearance(run.appearance)
+  localStorage.setItem(cacheKey,JSON.stringify(run))
+  return run
+}
+
+function connect(run:Run) {
+  let closed=false, sending=false, correcting=false, warned=false
+  let revision=run.revision
+  const key={runId:run.id,epoch:run.epoch,binding:run.binding}
+  const lookup=new Map(lottery.cardList.map((c,i)=>[c.id,run.snapshot.members[i].id]))
+  const fail=(reason:string)=>{
+    gate.blocked=reason
+    toast(reason,10000)
+  }
+  function mark(){
+    try {
+      const r=saved()
+      if(!r || r.drawLog.length!==lottery.drawLog.length) throw new Error()
+      localStorage.setItem(revealed,String(r.revision))
+    }catch{fail('本机进度写入失败，请先核对并导出记录')}
+  }
+  async function send(){
+    if(isActivityStale()) throw new Error('进度已过期')
+    const r=saved()
+    if(!r || r.drawLog.length!==lottery.drawLog.length || r.seedCommit!==key.binding) return fail('本机保存异常，已暂停发布')
+    if(!r.drawLog.length || r.revision<=revision || Number(localStorage.getItem(revealed))!==r.revision) return
+    const winners=lottery.prizeList.flatMap((prize,index)=>prize.cardListWin.map(card=>({
+      pid:lookup.get(card.id),prizeId:run.snapshot.prizes[index].id,
+      drawIndex:lottery.drawLog.findLastIndex(entry=>entry.type==='draw' && !entry.undone && entry.prizeId===prize.id && entry.winnerIds.includes(card.id)),
+    })))
+    const receipt=await post<{revision:number}>('results',{...key,base:revision,revision:r.revision,winners,correctionId:run.correction?.id})
+    revision=receipt.revision
+    run.revision=revision
+    run.correction=null
+    localStorage.setItem(cacheKey,JSON.stringify(run))
+  }
+  async function tick(){
+    if(closed || sending || correcting || isActivityStale()) return
+    sending=true
+    try {
+      const state=await post<Pick<Run,'revision'|'correction'|'appearance'>>('heartbeat',{...key,revision:lottery.drawLog.length?saved()?.revision:0})
+      if(closed)return
+      if(state.revision>(saved()?.revision??0))return fail('远端结果版本更高，请核对原设备')
+      revision=state.revision
+      run.correction=state.correction
+      if(status.isWait()){
+        if(JSON.stringify(run.appearance)!==JSON.stringify(state.appearance)){
+          appearance(state.appearance)
+          run.appearance=state.appearance
+          toast('后台已更新舞台外观，可刷新应用最新场景')
+        }
+        await send()
+      }
+      if(!run.correction && gate.blocked==='更正待确认') gate.blocked=''
+      if(warned)toast('已恢复连接')
+      warned=false
+    }catch(e){
+      if(!warned && !closed){
+        if(e instanceof RequestError && e.status<500 && e.status!==429) fail(explain(e))
+        else toast('暂时离线，本机结果保留，手机端待同步',8000)
+      }
+      warned=true
+    }finally{sending=false}
+  }
+  gate.correct=async(ids,apply)=>{
+    if(!status.isWait() || sending || correcting || gate.blocked){toast(gate.blocked||'正在同步，请稍后再试');return false}
+    const reason=window.prompt('请填写作废或撤销原因')
+    if(!reason?.trim()) return false
+    correcting=true
+    gate.blocked='更正待确认'
+    try{
+      await send()
+      if(ids.length) run.correction=await post<{id:string}>('hold',{...key,base:revision,targets:ids.map(id=>lookup.get(id)),reason})
+      if(!status.isWait() || isActivityStale() || !apply()){
+        if(run.correction) await post('cancel',{...key,correctionId:run.correction.id,revision})
+        run.correction=null
+        return false
+      }
+      mark()
+      try {await send()}catch(e){toast('更正待同步，暂不发奖。'+explain(e))}
+      return true
+    }catch(e){toast(explain(e));return false}
+    finally{correcting=false;if(!run.correction && gate.blocked==='更正待确认') gate.blocked=''}
+  }
+  const storageFail=()=>fail('存储异常，请立即备份，暂停新一轮抽奖')
+  bus.on('storage-error',storageFail)
+  bus.on('lottery-win-reveal',mark)
+  const timer=window.setInterval(tick,2000)
+  const initial=saved()
+  if(run.correction)gate.blocked='更正待确认'
+  if(initial?.drawLog.length && initial.revision>revision && Number(localStorage.getItem(revealed))!==initial.revision){
+    const names=initial.drawLog.at(-1).winnerNames.join('、')
+    if(window.confirm('发现已保存但未确认公布的记录。请核对后确认发布，涉及 '+names)) mark()
+    else gate.blocked='请刷新核对待发布结果'
+  }
+  void tick()
+  return ()=>{
+    closed=true
+    clearInterval(timer)
+    bus.off('storage-error',storageFail)
+    bus.off('lottery-win-reveal',mark)
+  }
+}
+
+export default function EventStage(){
+  const [run,setRun]=useState<Run>()
+  const [error,setError]=useState('')
+  useEffect(()=>{
+    let alive=true
+    prepare(()=>alive).then(r=>{if(alive && r)setRun(r)}).catch(e=>{if(alive)setError(explain(e))})
+    return ()=>{alive=false}
+  },[])
+  useEffect(()=>{if(run)return connect(run)},[run])
+  if(run)return <Lottery/>
+  return <main style={{background:'#241329',color:'#ffdea9',minHeight:'100vh',padding:'40vh 8vw',textAlign:'center'}}>
+    <h2>{error || '正在核对名单与奖项…'}</h2>
+    {error && <a style={{color:'inherit'}} href="/screen">返回大屏配对</a>}
+  </main>
+}

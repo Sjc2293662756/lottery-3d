@@ -10,6 +10,7 @@ import { ownsShowcaseLayout, stopShowcase } from './lottery-showcase'
 import { ensureSeedCommit } from './lottery-fairness'
 import { startSpinTicks, stopSpinTicks, playBrake, playReveal, resetSoundEngine } from './lottery-sound'
 import { stopMusic } from './lottery-music'
+import { gate } from './scope'
 import { isCountdownEnabled, playCountdown } from './lottery-countdown'
 import { notifyLotteryChange } from './lottery-store'
 import { getStageAppearance } from './stage-appearance'
@@ -108,6 +109,7 @@ function prizeForStart() {
 }
 
 async function start(): Promise<boolean> {
+  if (gate.blocked) { toast(gate.blocked); return false }
   if (!STATUS.isWait() && !ownsShowcaseLayout()) return false
   const prize = prizeForStart()
   stopShowcase({ finish: typeof prize === 'string' })

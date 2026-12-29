@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QRCodeSVG } from 'qrcode.react'
-import { meetingId, meetingPage, numberOf, request, RequestError, route } from './api'
+import { eventsMode, meetingId, meetingPage, numberOf, request, requestId, RequestError, route } from './api'
 import type { Activity, Guest } from './api'
 import './portal.scss'
 
@@ -30,6 +30,10 @@ function useLive<T>(path: string, interval = 3000) {
     let stopped = false
     let timer = 0
     async function poll() {
+      if (interval && document.hidden && eventsMode) {
+        timer = window.setTimeout(poll, interval)
+        return
+      }
       try {
         const next = await request<T>(path, meetingPage === 'redeem' ? { code } : undefined)
         if (stopped) return
@@ -73,17 +77,20 @@ function Login() {
   const staff = meetingPage === 'redeem'
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    const password = new FormData(e.currentTarget).get('password')
-    void action.run(async () => { await request('login', { password, staff }); location.reload() })
+    const form = new FormData(e.currentTarget)
+    const password = form.get('password')
+    void action.run(async () => { await request(eventsMode ? 'v1/sessions':'login', { password, staff,username:form.get('username') }); location.reload() })
   }
   return <Panel><h1>{staff ? '奖品核销' : '签到管理'}</h1><form onSubmit={submit}>
+    {eventsMode && <label>工作人员账号<input name="username" autoComplete="username" required /></label>}
     <label>{staff ? '核销口令' : '管理员口令'}<input type="password" name="password" autoComplete="current-password" required /></label>
     <ErrorText text={action.error} /><button disabled={action.busy}>登录</button>
   </form></Panel>
 }
 
 function Redeem() {
-  const state = useLive<Guest>('redeem', 0)
+  const state = useLive<Guest>(eventsMode?'v1/claims':'redeem', 0)
+  const [receipt] = useState(requestId)
   const action = useAction()
   if (state.login) return <Login />
   const p = state.data
@@ -91,7 +98,7 @@ function Redeem() {
     {p && <><h2>{p.name} · {numberOf(p.num)}</h2><div className="big">{p.prize}</div>
       {p.redeemed ? <p>已核销 · {new Date(p.redeemed).toLocaleString()}</p> :
         <button disabled={action.busy} onClick={() => void action.run(async () => {
-          await request('redeem', { code, confirm: true })
+          await request(eventsMode?'v1/claims':'redeem', { code, confirm: true,requestId:receipt,awardId:p.id })
           state.refresh()
         })}>确认发放并核销</button>}</>}
   </Panel>
@@ -113,7 +120,15 @@ async function photo(file: File) {
 }
 
 function Join() {
-  const state = useLive<{ title: string; locked: number; guest?: Guest }>('me?id=' + encodeURIComponent(meetingId))
+  const endpoint='v1/public/'+encodeURIComponent(meetingId)
+  const state = useLive<{ title: string; locked: number; guest?: Guest; status?:string; mode?:string }>(eventsMode?endpoint:'me?id=' + encodeURIComponent(meetingId))
+  const [nonce] = useState(()=>{
+    if (!eventsMode) return ''
+    const key='checkin-'+meetingId
+    const value=sessionStorage.getItem(key) || requestId()
+    sessionStorage.setItem(key,value)
+    return value
+  })
   const action = useAction()
   const data = state.data
   const p = data?.guest
@@ -122,7 +137,7 @@ function Join() {
     const form = new FormData(e.currentTarget)
     void action.run(async () => {
       const avatar = await photo(form.get('avatar') as File)
-      await request('checkin', { ...Object.fromEntries(form), avatar, id: meetingId })
+      await request(eventsMode?endpoint+'/checkins':'checkin', { ...Object.fromEntries(form), avatar, id: meetingId, requestId:nonce })
       state.refresh()
     })
   }
@@ -130,10 +145,10 @@ function Join() {
     <ErrorText text={action.error || state.error} />
     {p ? <div className="receipt" aria-live="polite">
       <p>{p.name}，签到成功</p><div className="stub"><small>我的幸运号</small><strong>{numberOf(p.num)}</strong></div>
-      {p.prize ? <><h2>恭喜获得 {p.prize}</h2>{p.redeemed ? <p>奖品已领取</p> :
+      {p.eligible===0 ? <p>未列入抽奖范围，请联系工作人员核对。</p> : p.prize ? <><h2>恭喜获得 {p.prize}</h2>{p.redeemed ? <p>奖品已领取</p> : !p.claim || state.error ? <p>请等待现场核对后再领取</p> :
         <><QR url={route('redeem') + '#' + p.claim} /><p>仅向核销人员出示此码，请勿转发</p></>}</> :
         <p>请保留本页，中奖后会自动显示领奖码。也可以在原微信里重新扫码查看。</p>}
-    </div> : data && (data.locked ? <p>签到已截止</p> : <form onSubmit={submit}>
+    </div> : data && (data.status==='draft' ? <p>签到尚未开放</p> : data.mode==='import' ? <p>本场采用导入名单，请联系工作人员</p> : data.locked ? <p>签到已截止</p> : <form onSubmit={submit}>
       <label>姓名 <em>必填</em><input name="name" autoComplete="name" required maxLength={24} placeholder="怎么称呼你？" /></label>
       <details><summary>添加头像、祝福、部门或工号（选填）</summary>
         <label>头像<input name="avatar" type="file" accept="image/*" /></label>
@@ -141,7 +156,7 @@ function Join() {
         <label>部门<input name="department" maxLength={32} /></label>
         <label>工号<input name="employeeId" maxLength={32} /></label>
       </details>
-      <p>签到信息用于本场抽奖。姓名、头像和祝福可能在大屏展示，填写的工号也可能在抽奖时显示。</p>
+      <p>签到信息用于本场抽奖。姓名、头像和祝福可能在大屏展示。{!eventsMode && '填写的工号也可能在抽奖时显示。'}</p>
       <button disabled={action.busy}>{action.busy ? '正在签到…' : '签到并领取幸运号'}</button>
     </form>)}
   </Panel>
@@ -216,8 +231,25 @@ function Admin() {
   </main>
 }
 
+function Pair() {
+  const action=useAction()
+  return <Panel><h1>连接展示大屏</h1><form onSubmit={e=>{
+    e.preventDefault()
+    const code=new FormData(e.currentTarget).get('code')
+    void action.run(async()=>{
+      const result=await request<{id:string}>('v1/pair',{code})
+      location.replace('/screen/'+result.id)
+    })
+  }}><p>在活动后台的「展示大屏」生成配对码，输入后即可投屏。</p>
+    <label>配对码<input autoCapitalize="characters" name="code" required maxLength={10} /></label>
+    <ErrorText text={action.error}/><button disabled={action.busy}>连接大屏</button>
+    <a href="/screen/demo">预览入场效果</a>
+  </form></Panel>
+}
+
 document.title = ({ admin: '签到管理', join: '微信签到', wall: '签到墙', redeem: '领奖核销' } as Record<string, string>)[meetingPage!]
 createRoot(document.getElementById('app')!).render(
-  meetingPage === 'join' ? <Join /> : meetingPage === 'wall' ? <WelcomeWall login={<Login />} /> : meetingPage === 'redeem' ? <Redeem /> : <Admin />,
+  eventsMode && !meetingId ? meetingPage==='wall'? <Pair/> : <Panel><h1>微信签到</h1><p>请扫描会场大屏上的签到二维码。</p></Panel> :
+  meetingPage === 'join' ? <Join /> : meetingPage === 'wall' ? <WelcomeWall login={eventsMode?<Pair/>:<Login />} /> : meetingPage === 'redeem' ? <Redeem /> : <Admin />,
 )
 

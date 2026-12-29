@@ -6,6 +6,7 @@ import { toggleDraw, isSpinning, tableShow, showStageLayout } from '../core/lott
 import { startShowcase, stopShowcase, isShowcaseActive } from '../core/lottery-showcase'
 import { getStageAppearance } from '../core/stage-appearance'
 import { voidWinner, undoLastDraw } from '../core/lottery-algorithm'
+import { gate } from '../core/scope'
 import { exportWinnersPoster } from '../core/poster'
 import { createWinnerLabeler } from '../core/participant-identity'
 import { setCardPrizeMark } from '../3d/3d-card-element'
@@ -27,8 +28,10 @@ async function handleUndo() {
   if (!(await appConfirm('撤销最近一轮抽奖？该轮中奖作废、名额退回，重抽会得到新的随机结果。', { confirmText: '撤销' }))) {
     return void 0
   }
-  const ids = undoLastDraw()
-  if (ids) {
+  const last = lotteryConfig.drawLog.findLast(e => e.type === 'draw' && !e.undone)
+  if (!last) return
+  const ids = lotteryConfig.getCurrentPrize(last.prizeId)?.cardListWin.filter(c => last.winnerIds.includes(c.id)).map(c => c.id) || []
+  if (await gate.correct(ids, () => !!undoLastDraw())) {
     ids.forEach(id => setCardPrizeMark(id, false)) // 卡片墙去染色
     await tableShow() // 撤下已作废的中奖镜头和标题
     toast('已撤销最近一轮抽奖')
@@ -74,7 +77,7 @@ export default function LotteryAction({ cardScene = true, openScenes }: { cardSc
 
   async function handleVoid(returnToPool: boolean) {
     if (!voidTarget) return
-    const ok = voidWinner(voidTarget.prizeId, voidTarget.card.id, returnToPool)
+    const ok = await gate.correct([voidTarget.card.id], () => voidWinner(voidTarget.prizeId, voidTarget.card.id, returnToPool))
     if (ok) {
       setCardPrizeMark(voidTarget.card.id, false) // 卡片墙去掉中奖染色
     }
