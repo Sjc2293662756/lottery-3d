@@ -63,6 +63,8 @@
 
 ## 本地运行
 
+**MySQL 三端联机版**　支持多活动管理、人员导入、微信 H5 签到、投影设备配对、中奖与核销。请先阅读[启动与使用指南](docs/events.md)。联机版构建使用 `pnpm build:events`，启动使用 `pnpm events`，本地默认地址为 [管理后台](http://127.0.0.1:18184/admin) 和 [展示大屏](http://127.0.0.1:18184/screen)。
+
 抽奖舞台使用 React、TypeScript 和 three.js，文件导入模式可独立运行。推荐 Node.js 24 和 pnpm 10.33.0。
 
 如需微信扫码签到，运行 `pnpm build` 和 `pnpm meeting`，打开[签到管理](http://127.0.0.1:18183/?meet=admin)。管理员口令、手机访问和现场核销见[联机签到指南](docs/meeting.md)。
