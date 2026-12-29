@@ -1,3 +1,4 @@
+import { scoped } from './scope'
 import { buildCards, createIdAllocator, defaultPeople } from './lottery-config-users';
 import { CONFIG_KEY, loadUserConfig, configHash, normalizeRoster } from './config-store';
 import { randomSalt, randomSeed } from './lottery-rng';
@@ -81,8 +82,8 @@ const rehearsal = isRehearsal();
 
 let isInit = false;
 let storageHealthy = true; // localStorage 写入是否正常（失败只提醒一次的去重标志）
-const localStorageKey = '___lottery___';
-const rejectedKey = '___lottery_rejected___';
+const localStorageKey = scoped('___lottery___');
+const rejectedKey = scoped('___lottery_rejected___');
 export { rejectedKey as REJECTED_PROGRESS_KEY };
 let rejectedNoticePending = false;
 

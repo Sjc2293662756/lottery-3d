@@ -1,3 +1,4 @@
+import { scoped } from './scope'
 // 开始抽奖前的 3-2-1 倒计时蓄力。纯逻辑（runCountdown）可注入依赖测试，
 // 支持心跳光圈的舞台自行绘制数字，其余情况使用通用字幕。
 import { bus } from './event-bus'
@@ -6,7 +7,7 @@ import { getActiveMusicPreset, isBuiltinMusicPlaying, isMusicPlaying } from './l
 import { prepareMs } from './music-presets'
 import { GO_MS, STEP_MS, type HeartbeatStep } from './heartbeat-timing'
 
-export const COUNTDOWN_KEY = '___lottery_countdown___'
+export const COUNTDOWN_KEY = scoped('___lottery_countdown___')
 
 export function isCountdownEnabled(): boolean {
   try {

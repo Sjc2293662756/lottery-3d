@@ -1,3 +1,4 @@
+import { scoped } from './scope'
 // 用户自定义抽奖配置的读写、导入导出，以及中奖名单 CSV 导出
 import type { Prize, PrizePresentation } from './lottery-types';
 import { isRehearsal } from './rehearsal';
@@ -34,7 +35,7 @@ export interface UserLotteryConfig {
   avatarAutoDowngrade?: boolean; // 大名单自动降级为轻量头像
 }
 
-export const CONFIG_KEY = '___lottery_config___';
+export const CONFIG_KEY = scoped('___lottery_config___');
 
 // Large rosters need an on-device rehearsal; this threshold is a prompt, not a frame-rate claim.
 export const PERF_WARN_ROSTER = 1000;

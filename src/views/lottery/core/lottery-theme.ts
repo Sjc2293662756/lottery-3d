@@ -1,3 +1,4 @@
+import { scoped } from './scope'
 // 主题配色：样式变量收敛在 lottery-theme.scss，Canvas 背景/彩带/导出喜报色板收敛在这里。
 // 按气质分为三组（每组 4 套，整齐 2×2 排布）：
 // - 简约实体（matte）：宣纸素白 / 晴空雾灰 / 朱红纸金 / 曜石素黑（纯净无光晕、无星空）
@@ -217,8 +218,8 @@ const PALETTES: Record<ThemeId, ThemeCanvasPalette> = {
   },
 }
 
-export const THEME_KEY = '___lottery_theme___'
-export const CUSTOM_COLORS_KEY = '___lottery_custom_colors___'
+export const THEME_KEY = scoped('___lottery_theme___')
+export const CUSTOM_COLORS_KEY = scoped('___lottery_custom_colors___')
 const DEFAULT_THEME: ThemeId = 'classic'
 const listeners = new Set<() => void>()
 const themeById = new Map<string, ThemeMeta>(THEMES.map(t => [t.id, t]))

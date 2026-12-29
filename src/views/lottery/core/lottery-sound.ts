@@ -1,3 +1,4 @@
+import { scoped } from './scope'
 // 默认只开音效。配乐开启后由同一份谱面接管节奏，避免两份倒数和两次中奖音。
 import { beat, createStudio, layer, note, retire, type Studio, type Layer } from './lottery-audio-core'
 import {
@@ -10,7 +11,7 @@ import { revealDurationMs } from './heartbeat-timing'
 import type { PrizePresentation } from './lottery-types'
 import STATUS from './lottery-status'
 
-export const SOUND_KEY = '___lottery_sound___'
+export const SOUND_KEY = scoped('___lottery_sound___')
 const listeners = new Set<() => void>()
 let effects: { preset: ScoreId; player: DynamicSynthHandle } | undefined
 let detachMusic: (() => void) | undefined

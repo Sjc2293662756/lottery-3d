@@ -1,9 +1,10 @@
+import { scoped } from './scope'
 // IndexedDB 图片仓：上传的图片二进制（dataURL）存这里，配置只存 `idb:<id>` 引用。
 // 把大体积图片移出 localStorage，避免配置/进度因超过 ~5MB 配额而静默写入失败。
 
 import { createKeyValueStore } from './idb-kv'
 
-const DB_NAME = 'lottery-images'
+const DB_NAME = scoped('lottery-images')
 const STORE = 'images'
 const REF_PREFIX = 'idb:'
 

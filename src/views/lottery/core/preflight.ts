@@ -1,3 +1,4 @@
+import { scoped } from './scope'
 import type { UserLotteryConfig } from './config-store'
 import { normalizeRoster } from './config-store'
 import { getManyImages, isImageRef } from './image-store'
@@ -136,7 +137,7 @@ export async function browserStorageEnvironment(): Promise<StorageEnvironment> {
     localStorage.removeItem('___lottery_probe___')
     writable = true
   } catch { /* 隐私模式或配额已满 */ }
-  const localChars = ['___lottery___', '___lottery_config___', '___lottery_rejected___']
+  const localChars = ['___lottery___', '___lottery_config___', '___lottery_rejected___'].map(scoped)
     .reduce((sum, key) => { try { return sum + (localStorage.getItem(key)?.length ?? 0) } catch { return sum } }, 0)
   const storage = typeof navigator !== 'undefined' ? navigator.storage : undefined
   const persisted = storage?.persisted ? await storage.persisted().catch(() => null) : null

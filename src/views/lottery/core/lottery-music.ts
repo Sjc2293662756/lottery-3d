@@ -1,3 +1,4 @@
+import { scoped } from './scope'
 // 背景音乐优先循环播放用户上传的音频，内置乐曲用实录采样和合成乐器随抽奖进度变奏。
 // 全部失败一律静默（音乐非关键功能，不阻断抽奖）。
 
@@ -18,7 +19,7 @@ export {
   type MusicPresetId,
 }
 
-export const MUSIC_PRESET_KEY = '___lottery_music_preset___'
+export const MUSIC_PRESET_KEY = scoped('___lottery_music_preset___')
 
 // 从中奖名单定格起计时，庆祝段结束后回到暖场。
 const REVEAL_SETTLE_MS = 5500

@@ -1,3 +1,4 @@
+import { scoped } from './scope'
 // IndexedDB 音频仓：用户上传的自定义背景音乐（dataURL）存这里，只存一首（固定键）。
 // 与图片仓分库，避免被 gcImages 误删。另在 localStorage 存一个同步可读的标记，
 // UI / 播放控制无需异步即可判断"是否有自定义音乐"。
@@ -5,10 +6,10 @@
 import { createKeyValueStore } from './idb-kv'
 import { removeStoredItem } from './storage-remove'
 
-const DB_NAME = 'lottery-music'
+const DB_NAME = scoped('lottery-music')
 const STORE = 'music'
 const KEY = 'bgm'
-const FLAG_KEY = '___lottery_music_custom___'
+const FLAG_KEY = scoped('___lottery_music_custom___')
 
 const withStore = createKeyValueStore(DB_NAME, STORE)
 

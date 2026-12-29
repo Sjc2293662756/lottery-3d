@@ -1,10 +1,11 @@
+import { scoped } from './scope'
 import type { StateSnapshot } from './lottery-snapshot'
 import type { LotteryCommand } from './lottery-commands'
 
 // 双屏通信层：同源两窗口通过 BroadcastChannel 通信。
 // 展示窗（执行端）发状态+心跳、收命令；控制窗（遥控器）发命令、收状态+心跳并判在线。
 
-export const SYNC_CHANNEL = 'lottery-3d-sync'
+export const SYNC_CHANNEL = scoped('lottery-3d-sync')
 const HEARTBEAT_MS = 3000 // 展示窗心跳间隔
 const OFFLINE_MS = 8000 // 控制窗超过此时长没收到任何消息即判定展示窗离线
 

@@ -1,3 +1,4 @@
+import { scoped } from './scope'
 // 舞台外观与布局参数：全部即时生效、独立于主题配色与抽奖进度，改动绝不清空已抽结果。
 import { isSceneId, type SceneId } from '../stage/catalog'
 import { setTableSwayEnabled } from '../3d/idle-orbit'
@@ -48,7 +49,7 @@ export const DEFAULT_STAGE_APPEARANCE: StageAppearance = {
   backdropStars: 'auto',
 }
 
-export const STAGE_APPEARANCE_KEY = '___lottery_appearance___'
+export const STAGE_APPEARANCE_KEY = scoped('___lottery_appearance___')
 const LAYOUTS = new Set<IdleLayout>(['sphere', 'helix', 'grid', 'table'])
 const DOCKS = new Set<PrizeDock>(['bottom', 'left', 'top'])
 const ACTION_DOCKS = new Set<ActionDock>(['bottom', 'with-prizes'])
