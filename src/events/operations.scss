@@ -1,0 +1,22 @@
+.host-links {margin:0 0 20px}
+.duplicate {color:#9a4d07;background:#fff1d4;border-radius:6px;padding:3px 8px;font-size:13px}
+.recovery {text-align:center;white-space:normal}
+.recovery strong {display:block;margin:18px auto}
+.workspace .recovery svg {width:min(230px,100%);height:auto}
+.extra {margin-top:20px}
+.extra summary {cursor:pointer;color:var(--red);font-weight:650}
+.report .actions input,.extra input {min-width:0}
+.extra .actions label {flex:1}
+@media(max-width:780px){
+  .top {flex-wrap:wrap}
+  .top .actions {flex:1;justify-content:end}
+  .top .bare {font-size:12px}
+  .top .actions {flex-wrap:nowrap}
+  .top .bare[title="退出登录"] {font-size:0;gap:0}
+  .table td .actions {flex-direction:column}
+  .report .table table {display:table}
+  .report .table tbody {display:table-row-group}
+  .report .table thead {display:table-header-group}
+  .report .table tr {display:table-row;white-space:nowrap}
+  .report .table td,.report .table th {padding:8px}
+}

@@ -4,6 +4,8 @@ import type { FormEvent,ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Activity as Pulse, ArrowLeft, ArrowRight, CalendarDays, ChartNoAxesCombined, CircleCheck, ClipboardList, Copy, ExternalLink, Gift, LayoutDashboard, LogOut, MonitorPlay, Plus, QrCode, Settings, ShieldCheck, Sparkles, Ticket, Trash2, Trophy, Upload, Users, X } from 'lucide-react'
 import { ConnectionError,media,numberOf,RequestError,requestId } from '../meeting/api'
+import {AwardReport,Backup,ExtraDraw,Password,TicketRecovery} from './Operations'
+import Control from './Control'
 import Appearance from './Appearance'
 import { api,changeFor,statusNames,awardNames,roleNames,localTime,errorOf,parseFile,download,compress } from './client'
 import type { Activity, Award, Dashboard,Listing, Person,Prize } from './client'
@@ -56,6 +58,8 @@ function DashboardApp(){
   const [edit,setEdit]=useState<Partial<Person>>()
   const [filter,setFilter]=useState('')
   const [account,setAccount]=useState(false)
+  const [passwordUser,setPasswordUser]=useState('')
+  const [duplicatesOnly,setDuplicatesOnly]=useState(false)
   const [cloning,setCloning]=useState<string>()
   const timer=useRef(0)
   const retry=()=>setRevision(v=>v+1)
@@ -125,6 +129,7 @@ function DashboardApp(){
   if(login)return <Login/>
   const reconnect=<button type="button" onClick={retry} disabled={refreshing}>{refreshing?'正在重试…':'立即重试'}</button>
   if(!listing) return <div className="wait">{network||'正在载入…'} {network && <>{reconnect} <a href="/admin">返回活动列表</a></>}</div>
+  if(location.pathname.startsWith('/control/') && eventId)return <Control id={eventId}/>
   const e=data?.event
   const role=data?.role
   const owner=role==='owner'
@@ -141,7 +146,12 @@ function DashboardApp(){
   const active=staff?'awards':tabsShown.some(([key])=>key===section)?section:'overview'
   const title=e?tabs.find(([key])=>key===active)![1]:'我的活动'
   const reward=(p:Person)=>winners.find(w=>w.pid===p.id)
-  const rows=people.filter(p=>[p.name,p.department,p.employeeId,numberOf(p.num)].some(v=>v?.includes(filter.trim())))
+  const namesSeen=new Map<string,number>()
+  const normalizeName=(p:Person)=>p.name.normalize('NFKC').replace(/\s/g,'').toLowerCase()
+  for(const p of eligible){const k=normalizeName(p);namesSeen.set(k,(namesSeen.get(k)||0)+1)}
+  const duplicate=(p:Person)=>!!p.eligible && (namesSeen.get(normalizeName(p))||0)>1
+  const suspected=people.filter(duplicate).length
+  const rows=people.filter(p=>!duplicatesOnly||duplicate(p)).filter(p=>[p.name,p.department,p.employeeId,numberOf(p.num)].some(v=>v?.includes(filter.trim())))
   function editPerson(ev:FormEvent<HTMLFormElement>){
     const b=form(ev)
     void run(async()=>{
@@ -173,7 +183,8 @@ function DashboardApp(){
     </aside>
     <div className="surface">
       <header className="top"><div>{e && <a href="/admin"><ArrowLeft/>活动列表</a>} {e && <span> / </span>} {title}</div>
-        <button className="bare" title="退出登录" onClick={()=>void run(async()=>{await api('logout',{});location.assign('/admin')})}>{listing.user.username}<LogOut/></button>
+        <div className="actions"><button className="bare" onClick={()=>setPasswordUser(listing.user.username)}>修改口令</button>
+        <button className="bare" title="退出登录" onClick={()=>void run(async()=>{await api('logout',{});location.assign('/admin')})}>{listing.user.username}<LogOut/></button></div>
       </header>
       <div className="page" aria-busy={busy}>
         {(failure||message) && <button className={'notice '+(failure?'failure':'')} role="alert" onClick={()=>{setFailure('');setMessage('')}}>{failure||message}<X/></button>}
@@ -202,15 +213,22 @@ function DashboardApp(){
           <div className="section-title"><div><h1>{e.title}</h1><div className="inline"><Status state={e.status}/><small>{label(e)} · {roleNames[data.role]}</small></div></div>
             {owner && <div className="actions">
               {e.status==='draft' && <><button disabled={people.length>0} onClick={()=>{if(confirm('确认删除空草稿？'))void run(async()=>{await change('delete');location.assign('/admin')})}}><Trash2/>删除草稿</button><button className="primary" onClick={()=>transition('open','确认开放本场活动？')}>开放活动</button></>}
-              {e.status==='open' && <button className="primary" disabled={busy||!eligible.length||eligible.length<total} onClick={()=>transition('lock','已登记 '+people.length+' 人，有效 '+eligible.length+' 人，排除 '+(people.length-eligible.length)+' 人，奖品 '+total+' 份。锁定后无法追加或修改，确定继续？')}>截止并锁定名单</button>}
+              {e.status==='open' && <button className="primary" disabled={busy||!eligible.length||eligible.length<total} onClick={()=>transition('lock','已登记 '+people.length+' 人，有效 '+eligible.length+' 人，排除 '+(people.length-eligible.length)+' 人，同名待核对 '+suspected+' 人，奖品 '+total+' 份。锁定后无法追加或修改，确定继续？')}>截止并锁定名单</button>}
               {e.status==='live' && <button onClick={()=>transition('finish','确认展示设备已停止抽奖，并已核对所有结果')}>结束抽奖</button>}
               {e.status==='finished' && <button onClick={()=>transition('archive','确认所有领奖已处理完毕，归档后停止领取与查询')}>归档活动</button>}
             </div>}
           </div>
+          {(owner||role==='host') && <div className="actions host-links">
+            <External href={'/control/'+e.id}>主持人控制台</External>
+            {e.parentId&&<a className="btn" href={pathOf(e.parentId)}>返回主活动</a>}
+            {suspected>0 && owner && <a className="duplicate" href={hub('people')}>{suspected} 位同名人员，请核对</a>}
+          </div>}
           {active==='overview' && <Overview data={data} stale={!!network}/>}
+          {owner && !e.parentId && active==='overview' && ['live','finished'].includes(e.status) && <ExtraDraw event={e} change={change} run={run}/>}
           {active==='people' && <section className="box">
             <div className="row"><h2>有效人员 {eligible.length} / {people.length}</h2><input type="search" placeholder="搜索姓名、工号、部门、幸运号" value={filter} onChange={ev=>setFilter(ev.target.value)}/></div>
             <div className="actions">
+              <button onClick={()=>setDuplicatesOnly(v=>!v)}>{duplicatesOnly?'查看全部':'筛选同名 · '+suspected}</button>
               {owner && <button onClick={()=>exportRows(false)}>导出 CSV</button>}
               {manage && draft(e) && e.mode==='import' && <><button onClick={()=>setEdit({})}><Plus/>添加人员</button>
                 <label className="btn primary"><Upload/>导入名单<input type="file" hidden accept=".xlsx,.csv,.txt" onChange={ev=>{
@@ -224,9 +242,10 @@ function DashboardApp(){
             </div>
             {e.mode==='import' && <p>支持 Excel、CSV 和 TXT。建议首行填写姓名、工号、部门。文本格式可保留工号前导零。</p>}
             <div className="table"><table><thead><tr>{['幸运号','姓名','部门','工号','资格','奖品',''].map(s=><th key={s}>{s}</th>)}</tr></thead>
-              <tbody>{rows.map(p=><tr key={p.id}><td>{numberOf(p.num)}</td><td>{p.name}</td><td>{p.department||'—'}</td><td>{p.employeeId||'—'}</td><td>{p.eligible?'有效':p.reason}</td><td>{reward(p)?.prize||'—'}</td><td>{manage && draft(e) && <button onClick={()=>setEdit(p)}>编辑</button>}</td></tr>)}</tbody></table></div>
+              <tbody>{rows.map(p=><tr key={p.id}><td>{numberOf(p.num)}</td><td>{p.name}{duplicate(p) && <small className="duplicate"> 同名</small>}</td><td>{p.department||'—'}</td><td>{p.employeeId||'—'}</td><td>{p.eligible?'有效':p.reason}</td><td>{reward(p)?.prize||'—'}</td><td><div className="actions">{manage && draft(e) && <button onClick={()=>setEdit(p)}>编辑</button>}{e.mode==='scan'&&owner&&!e.parentId&&e.status!=='archived' && <TicketRecovery p={p} change={change} run={run}/>}</div></td></tr>)}</tbody></table></div>
             {!rows.length && <p className="empty">没有符合条件的人员</p>}
           </section>}
+          {active==='checkin' && owner && e.mode==='scan' && e.status==='open' && <div className="actions host-links"><button onClick={()=>{if(confirm('旧码将停止接受新签到。原设备仍能查看个人票。确认更换？'))void run(()=>change('rotate'))}}>更换签到二维码</button></div>}
           {active==='checkin' && <div className="columns"><section className="box"><h2>祝福审核 · 待处理 {pending.length}</h2>
             {!people.some(p=>p.wish) && <p className="empty">收到嘉宾祝福后，可在这里审核上墙。</p>}
             {people.filter(p=>p.wish).map(p=><div key={p.id} className="record"><div><strong>{p.name} · {numberOf(p.num)}</strong><p>{p.wish}</p></div>
@@ -247,14 +266,12 @@ function DashboardApp(){
               {owner && <div className="actions"><button onClick={()=>void run(()=>change('pause',{paused:!e.paused}))}>{e.paused?'恢复发奖':'暂停发奖'}</button><button onClick={()=>exportRows(true)}>导出中奖 CSV</button></div>}</div>
             {e.mode==='import' ? <Manual id={e.id} run={run}/> : <p>工作人员微信扫描嘉宾手机上的领奖码，登录授权账号后查验并确认发放。</p>}
             </section>
-            {!staff && <section className="box"><h2>中奖明细 · 有效 {winners.length} 人</h2>
-              {data.awards.map(w=><div key={w.id} className="record"><div><b>{w.name} · {numberOf(w.num)}</b><p>{w.prize}　{w.worker && w.worker+' · '+localTime(w.redeemed)}</p></div><Status state={w.state}/></div>)}
-              {!data.awards.length && <p className="empty">开奖后，已发布的结果会显示在这里。</p>}
-            </section>}</>}
+            {!staff && <AwardReport data={data} run={run} change={change}/>}</>}
           {active==='audit' && <section className="box"><h2>最近 100 条操作</h2>{data.logs.map((l,i)=><div className="record" key={i}><div><b>{names[l.action]||l.action}</b> {l.detail}<p>{l.actor}</p></div><small>{localTime(l.time)}</small></div>)}</section>}
+          {active==='settings' && <Backup run={run}/>}
           {active==='settings' && <section className="box"><div className="row"><h2>工作人员与活动权限</h2><button onClick={()=>setAccount(true)}>添加账号</button></div>
             <p>账号启停对所有活动生效。分配的角色仅限本场。</p>
-            {data.accounts.map(a=><div className="record" key={a.username}><b>{a.username}</b><div className="actions"><select aria-label={a.username+'角色'} value={a.permission||''} onChange={ev=>void run(()=>change('role',{username:a.username,permission:ev.target.value}))}>
+            {data.accounts.map(a=><div className="record" key={a.username}><b>{a.username}</b><div className="actions"><button onClick={()=>setPasswordUser(a.username)}>重置口令</button><select aria-label={a.username+'角色'} value={a.permission||''} onChange={ev=>void run(()=>change('role',{username:a.username,permission:ev.target.value}))}>
               <option value="">未授权</option>{Object.entries(roleNames).map(([key,v])=><option value={key} key={key}>{v}</option>)}</select>
               <button onClick={()=>{if(confirm('确定调整此账号在所有活动的登录权限？'))void run(()=>api('accounts',{username:a.username,enabled:!a.enabled}))}}>{a.enabled?'停用':'启用'}</button></div></div>)}
           </section>}
@@ -262,6 +279,7 @@ function DashboardApp(){
         </fieldset>
       </div>
     </div>
+    {passwordUser && <Password username={passwordUser} close={()=>setPasswordUser('')}/>}
     {cloning!==undefined && <Modal title={cloning?'复制活动':'新建活动'} close={()=>setCloning(undefined)}>
       <form onSubmit={ev=>{
         const input=form(ev)
@@ -297,6 +315,7 @@ function Modal({title,children,close}:{title:string;children:ReactNode;close:()=
 function Invitation({e}:{e:Activity}){
   const url=location.origin+'/h5/'+e.code
   const qr=useRef<HTMLDivElement>(null)
+  if(e.parentId)return <aside className="box"><h2>独立加奖</h2><p>已沿用原活动幸运号。扫码嘉宾在原签到页查看加奖结果。</p><a className="btn" href={pathOf(e.parentId)}>查看主活动</a></aside>
   if(e.mode==='import')return <aside className="box"><h2>导入全员</h2><p>本场已选择导入名单，嘉宾无需扫码。请在人员管理核对参抽名单。</p><a className="btn" href={hub('people')}>前往人员管理</a></aside>
   return <aside className="box invite"><h2>签到二维码</h2>
     <div ref={qr}><QRCodeSVG title="本场活动签到" value={url} size={202} marginSize={4} level="M"/></div>
