@@ -5,7 +5,9 @@ import { FeedbackHost, toast } from '../views/lottery/components/feedback'
 import lottery, { isActivityStale } from '../views/lottery/core/lottery-config'
 import status from '../views/lottery/core/lottery-status'
 import { formatCsvField } from '../views/lottery/core/csv'
-import { displayName, meetingId, request, roster, route } from './api'
+import { makeConfigApplication } from '../views/lottery/core/config-apply'
+import { CONFIG_KEY } from '../views/lottery/core/config-store'
+import { displayName, meetingId, query, request, roster, route } from './api'
 
 type Locked = Awaited<ReturnType<typeof roster>>
 const admin = route('admin')
@@ -53,7 +55,7 @@ export default function MeetingStage() {
   const [error, setError] = useState('')
   useEffect(() => {
     let stopped = false
-    roster(meetingId).then(result => {
+    roster(meetingId).then(async result => {
       if (stopped) return
       const { people, event } = result
       const matches = lottery.headerTitle === event.title && people.length === lottery.cardList.length &&
@@ -70,11 +72,25 @@ export default function MeetingStage() {
         }
         localStorage.setItem(key, meetingId)
         setData({ ...result, people: [] })
+      } else if (query.get('from') === 'wall' && !localStorage.getItem(CONFIG_KEY) && !localStorage.getItem('___lottery___')) {
+        // 只在空白场次自动载入。保留已有活动和抽奖记录的人工确认流程。
+        const prizes = lottery.prizeList.reduce((sum, p) => sum + p.count, 0) > people.length
+          ? [{ name: '幸运奖', count: 1, everyTimeGet: 1 }]
+          : lottery.prizeList.map(({ name, count, everyTimeGet }) => ({ name, count, everyTimeGet }))
+        const apply = makeConfigApplication(async () => !stopped)
+        const outcome = await apply({
+          version: 1, headerTitle: event.title, prizes,
+          roster: people.map(p => ({
+            name: displayName(p), employeeId: p.employeeId || undefined,
+            department: p.department || undefined, avatar: p.avatar || undefined,
+          })),
+        })
+        if (!stopped && outcome !== 'applied') setData(result)
       } else setData(result)
     }).catch(err => { if (!stopped) setError(err.message) })
     return () => { stopped = true }
   }, [])
-  if (!data) return <div style={{ padding: 36, color: '#fff', background: '#171024', minHeight: '100vh' }}>
+  if (!data) return <div style={{ padding: 36, textAlign: 'center', paddingTop: '42vh', fontSize: '1.4rem', color: '#ffe4a6', background: 'radial-gradient(ellipse, #73182c, #250d20)', minHeight: '100vh' }}>
     {error || '正在核对锁定名单…'}{error && <>
       <p><a style={{ color: '#ffe7b9' }} href={admin}>返回签到后台</a></p>
       <p><a style={{ color: '#ffe7b9' }} href="/">打开本机已保存的舞台（离线操作不发通知，请先核对名单）</a></p>
