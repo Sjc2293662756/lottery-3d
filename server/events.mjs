@@ -1,4 +1,5 @@
 import express from 'express'
+import { remapScenes, validateAppearance } from './appearance.mjs'
 import { rateLimit } from 'express-rate-limit'
 import { readFileSync } from 'node:fs'
 import { join,resolve } from 'node:path'
@@ -223,9 +224,10 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
     const id=token()
     const title=text(b.title,50,true)
     const prizes=(source?.prizes || [{name:'幸运奖',count:1,everyTimeGet:1,presentation:'standard'}]).map(p=>({...p,id:token()}))
+    const appearance=source ? remapScenes(source.appearance,prizes,source.prizes) : {theme:'festive',sceneId:'corona',music:'auto'}
     await transaction(pool,async tx=>{
       await tx.run("INSERT INTO events(id,code,title,mode,status,prizes,appearance,created_at) VALUES(?,?,?,?,'draft',?,?,UTC_TIMESTAMP(3))",
-        id,token(),title,source?.mode || (b.mode==='import'?'import':'scan'),JSON.stringify(prizes),JSON.stringify(source?.appearance || {theme:'festive',sceneId:'corona',music:'auto'}))
+        id,token(),title,source?.mode || (b.mode==='import'?'import':'scan'),JSON.stringify(prizes),JSON.stringify(appearance))
       await tx.audit(id,req.staff.username,'创建活动',title)
     })
     res.json({id})
@@ -265,10 +267,14 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
         editable(e)
         check(b.version===e.version,'规则已被更新',409)
         const prizes=validatePrizes(b.prizes,directory,e.prizes)
-        await tx.run('UPDATE events SET title=?,prizes=?,version=version+1 WHERE id=?',text(b.title,50,true),JSON.stringify(prizes),id)
+        const style=remapScenes(e.appearance,prizes)
+        const removed=Object.keys(style.sceneByPrize).length!==Object.keys(e.appearance.sceneByPrize || {}).length
+        await tx.run('UPDATE events SET title=?,prizes=?,version=version+1,appearance=?,style_version=style_version+? WHERE id=?',
+          text(b.title,50,true),JSON.stringify(prizes),JSON.stringify(style),Number(removed),id)
       } else if(op==='appearance'){
         check(b.styleVersion===e.style_version,'舞台主题已更新',409)
-        const style={theme:text(b.theme,30,true),sceneId:text(b.sceneId,32,true),music:text(b.music,32,true),logo:b.logo===e.appearance.logo?e.appearance.logo:image(directory,b.logo)}
+        const style=validateAppearance(b,e,directory)
+        detail='全场 '+style.sceneId+'，独立场景 '+Object.keys(style.sceneByPrize).length+' 个'
         await tx.run('UPDATE events SET appearance=?,style_version=style_version+1 WHERE id=?',JSON.stringify(style),id)
       } else if(op==='role'){
         check(req.staff.is_admin,'需要系统管理员',403)

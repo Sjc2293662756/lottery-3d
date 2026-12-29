@@ -2,6 +2,38 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fixture } from './event-fixture.mjs'
 import { token } from './db.mjs'
+
+test('后台场景按活动和奖项 ID 隔离，支持复制、重排、移除及版本冲突保护', async t => {
+  const { admin, client } = await fixture(t)
+  const { id } = await admin('events', { title: '场景配置测试' })
+  const path = 'events/' + id
+  const read = async () => (await admin(path)).event
+  const prize = { name: '同名奖', count: 1, everyTimeGet: 1 }
+  await admin(path+'/configure', { version: 1, title: '场景配置测试', prizes: [prize, prize] })
+  const e = await read()
+  const [a, b] = e.prizes
+  const body = { styleVersion: e.styleVersion, theme: 'festive', music: 'auto', sceneId: 'lantern', sceneByPrize: { [b.id]: 'newspaper' } }
+  await client()(path+'/appearance', body, 401)
+  await admin(path+'/appearance', { ...body, sceneId: 'missing' }, 400)
+  await admin(path+'/appearance', { ...body, sceneByPrize: { [b.id]: 'missing' } }, 400)
+  await admin(path+'/appearance', { ...body, sceneByPrize: { unknown: 'lantern' } }, 409)
+  await admin(path+'/appearance', body)
+  await admin(path+'/appearance', body, 409)
+  const saved = await read()
+  assert.equal(saved.version, e.version)
+  assert.equal(saved.rosterVersion, e.rosterVersion)
+  assert.equal(saved.appearance.sceneId, 'lantern')
+  assert.deepEqual(saved.appearance.sceneByPrize, body.sceneByPrize)
+  await admin(path+'/configure', { version: saved.version, title: e.title, prizes: [b, a] })
+  const ordered = await read()
+  assert.deepEqual(ordered.appearance.sceneByPrize, body.sceneByPrize)
+  const copy = await admin('events', { title: '复制测试', source: id })
+  const other = (await admin('events/'+copy.id)).event
+  assert.notEqual(other.prizes[0].id, b.id)
+  assert.deepEqual(other.appearance.sceneByPrize, { [other.prizes[0].id]: 'newspaper' })
+  await admin(path+'/configure', { version: ordered.version, title: e.title, prizes: [a] })
+  assert.deepEqual((await read()).appearance.sceneByPrize, {})
+})
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { migrate } from './migrate.mjs'
