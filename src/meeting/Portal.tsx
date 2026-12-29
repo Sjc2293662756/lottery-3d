@@ -1,3 +1,4 @@
+import WelcomeWall from './WelcomeWall'
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -146,35 +147,6 @@ function Join() {
   </Panel>
 }
 
-function Avatar({ p }: { p: Guest }) {
-  return p.avatar ? <img src={p.avatar} alt="" /> : <span className="monogram">{Array.from(p.name)[0]}</span>
-}
-
-function Wall() {
-  const state = useLive<{ event: Activity; people: Guest[]; count: number; wishes: Guest[] }>('admin/wall')
-  if (state.login) return <Login />
-  if (!state.data) return <Panel>{state.error || '正在连接签到墙…'}</Panel>
-  const { event, people, count, wishes } = state.data
-  return <main className="wall">
-    <div className="stage">
-      <Brand>年会现场 · 签到墙</Brand>
-      <h1>{event.title}</h1>
-      <div className="portraits">
-        {people.map(p => <div className="face" key={p.num}><Avatar p={p} /><small>{p.name}</small></div>)}
-        {!people.length && <p>等待第一位嘉宾签到</p>}
-      </div>
-      <ErrorText text={state.error} />
-    </div>
-    <aside className="panel">
-      <h2>{event.locked ? '签到已截止' : '微信扫码签到'}</h2>
-      <QR url={route('join', event.id)} />
-      <div className="tally"><strong>{count}</strong> 人已签到</div>
-      <p>{event.locked ? '已签到嘉宾可扫码查看结果' : '填写姓名，领取幸运号'}</p>
-    </aside>
-    <div className="marquee"><div>{wishes.map(p => <span key={p.num}>{p.name}　✦　{p.wish}</span>)}</div></div>
-  </main>
-}
-
 function Admin() {
   const state = useLive<{ event?: Activity; people: Guest[] }>('admin')
   const action = useAction()
@@ -215,9 +187,10 @@ function Admin() {
             <strong>{[people.length, people.filter(p => p.prize).length, people.filter(p => p.redeemed).length][i]}</strong></div>)}
         </div>
         <div className="departments">{Array.from(stats, ([name, n]) => <span key={name}>{name}　{n}</span>)}</div>
-        <p>{event.locked ? '进入活动配置，载入锁定名单并设置奖项。请始终使用同一台抽奖电脑。' : '每个浏览器保留一个签到凭证。未填工号时无法阻止跨设备重复登记，请在锁定前核对名单。'}</p>
+        <p>{event.locked ? '已打开的签到墙将切换至抽奖舞台。请在同一台电脑核对奖项，避免重复打开舞台。' : '每个浏览器保留一个签到凭证。未填工号时无法阻止跨设备重复登记，请在锁定前核对名单。'}</p>
         <div className="actions">
           <a className="sub" href={route('wall')} target="_blank" rel="noreferrer">打开签到墙 ↗</a>
+          <a className="sub" href={route('wall') + '&demo=1'} target="_blank" rel="noreferrer">预览入场效果 ↗</a>
           {event.locked ? <a className="primary" href={route('draw', event.id)}>进入抽奖舞台 →</a> :
             <button disabled={!people.length || action.busy} onClick={() => {
               if (confirm('锁定后不再接受新签到，也不能重新开放。确定锁定 ' + people.length + ' 人吗？')) change('lock', { count: people.length })
@@ -245,6 +218,6 @@ function Admin() {
 
 document.title = ({ admin: '签到管理', join: '微信签到', wall: '签到墙', redeem: '领奖核销' } as Record<string, string>)[meetingPage!]
 createRoot(document.getElementById('app')!).render(
-  meetingPage === 'join' ? <Join /> : meetingPage === 'wall' ? <Wall /> : meetingPage === 'redeem' ? <Redeem /> : <Admin />,
+  meetingPage === 'join' ? <Join /> : meetingPage === 'wall' ? <WelcomeWall login={<Login />} /> : meetingPage === 'redeem' ? <Redeem /> : <Admin />,
 )
 
