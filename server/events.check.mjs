@@ -151,10 +151,17 @@ test('角色隔离、导入批次复用、人工发放与结束归档',async t=>
     const result={...base,base:0,revision:2,logLength:1,winners:[{drawIndex:0,pid:loaded.people[1].id,prizeId:e.prizes[0].id}]}
     await device(screen+'results',result)
     const lookup={eventId:id,manual:true,num:2}
+    await db.run('UPDATE events SET last_seen=NULL, pending=1 WHERE id=?', id)
+    assert.match((await staff('claims',{...lookup,num:1},404)).error,/尚无已同步/)
     const award=await staff('claims',lookup)
     const claim={...lookup,confirm:true,requestId:token(),awardId:award.id}
+    await admin(path+'/pause',{paused:true})
+    assert.match((await staff('claims',lookup)).blocked,/暂停发奖/)
+    assert.match((await staff('claims',claim,409)).error,/暂停发奖/)
+    await admin(path+'/pause',{paused:false})
     await staff('claims',claim)
     await staff('claims',claim)
+    await device(screen+'heartbeat',{...base,revision:2})
     await admin(path+'/finish',{...(await admin(path)).event,reason:'已完成'})
     await admin(path+'/archive',{...(await admin(path)).event,reason:'已对账'})
     await admin(path+'/participant',{name:'迟到'},409)
@@ -165,4 +172,62 @@ test('角色隔离、导入批次复用、人工发放与结束归档',async t=>
     await db.run('DELETE FROM event_roles WHERE username=?',username)
     await db.run('DELETE FROM accounts WHERE username=?',username)
   }
+})
+
+test('核销以服务器已发布的单笔奖品为准，离线或其他轮次待同步不影响已确认记录', async t => {
+  const {admin,client,db}=await fixture(t)
+  const {id}=await admin('events',{title:'发奖隔离测试'})
+  const path='events/'+id
+  const read=async()=> (await admin(path)).event
+  const e=await read()
+  await admin(path+'/configure',{...e,prizes:[{...e.prizes[0],count:3}]})
+  await admin(path+'/open',await read())
+  const phones=[client(),client(),client()]
+  const mobile='public/'+e.code
+  for(const [i,p] of phones.entries()) await p(mobile+'/checkins',{name:'嘉宾'+i,requestId:token(24)})
+  await admin(path+'/lock',{...await read(),count:3})
+  const screen='screen/'+id+'/'
+  const device=client()
+  await device('pair',await admin(path+'/pair',{}))
+  const run=await device(screen+'snapshot',{})
+  const base={runId:run.id,binding:token(),epoch:run.epoch,revision:1}
+  await device(screen+'bind',base)
+  const winners=run.snapshot.members.map((p,i)=>({pid:p.id,prizeId:e.prizes[0].id,drawIndex:i}))
+  const publish=(from,to,rows,correctionId)=>device(screen+'results',{
+    ...base,base:from,revision:to,winners:rows,logLength:to-1,correctionId,
+  })
+  await publish(0,3,winners.slice(0,2))
+  const ticket=async i=>(await phones[i](mobile)).guest
+  const inspect=async i=>{
+    const {claim:code}=await ticket(i)
+    const award=await admin('claims',{code})
+    return {code,awardId:award.id,requestId:token(),confirm:true}
+  }
+  const first=await inspect(0)
+  const second=await inspect(1)
+  await device(screen+'heartbeat',{...base,revision:4})
+  await db.run('UPDATE events SET last_seen=DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 3 MINUTE) WHERE id=?',id)
+  assert.equal((await read()).pending,true)
+  assert.equal((await ticket(2)).claim,undefined)
+  assert.match((await admin('claims',{code:'invalid'},404)).error,/领奖码无效/)
+  await admin(path+'/pause',{paused:true})
+  assert.equal((await ticket(0)).claim,null)
+  assert.match((await ticket(0)).blocked,/暂停发奖/)
+  assert.match((await admin('claims',first,409)).error,/暂停发奖/)
+  await admin(path+'/pause',{paused:false})
+  assert.equal((await admin('claims',first)).state,'redeemed')
+  assert.match((await admin('claims',{...first,requestId:token()},409)).error,/已核销/)
+  await publish(3,4,winners)
+  const third=await inspect(2)
+  const hold=await device(screen+'hold',{...base,base:4,targets:[winners[1].pid],reason:'复核'})
+  assert.match((await ticket(1)).blocked,/冻结/)
+  assert.match((await admin('claims',second,409)).error,/冻结/)
+  await publish(4,5,[winners[0],winners[2]],hold.id)
+  assert.match((await admin('claims',second,409)).error,/作废/)
+  await admin(path+'/finish',{...await read(),reason:'对账完成'})
+  await db.run('UPDATE events SET claim_until=DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 1 DAY) WHERE id=?',id)
+  assert.match((await admin('claims',third,409)).error,/期限已过/)
+  await admin(path+'/archive',{...await read(),reason:'停止领取'})
+  assert.match((await admin('claims',third,409)).error,/已归档/)
+  assert.equal((await admin(path)).awards.filter(w=>w.state==='redeemed').length,1)
 })

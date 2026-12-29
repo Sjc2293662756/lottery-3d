@@ -62,10 +62,18 @@ export const publicEvent = e => ({
   version:e.version, rosterVersion:e.roster_version, styleVersion:e.style_version,
   appearance:e.appearance, locked:Number(!['draft','open'].includes(e.status)),
 })
-export function checkIssue(e) {
-  check(!e.paused && (e.status === 'finished' || (e.status === 'live' && !e.pending && e.last_seen && Date.now()-e.last_seen.getTime()<30000)),
-    '展示设备未同步或已暂停发奖',409)
-  check(!e.claim_until || e.claim_until.getTime()>Date.now(),'领取已截止',409)
+// 奖品在结果发布事务中创建。后续轮次的待同步标记和大屏心跳不影响已提交的奖品。
+export function claimBlockReason(event, award) {
+  if (!award) return '尚无已同步的中奖记录，请核对幸运号或等待结果同步'
+  if (award.state === 'redeemed') return '该奖品已核销，请勿重复发放'
+  if (award.state === 'void') return '中奖记录已作废，领奖码已失效'
+  if (award.state === 'held') return '该奖品已冻结，请等待工作人员完成更正'
+  if (award.state !== 'issued') return '该奖品尚未确认，请等待结果同步'
+  if (event.status === 'archived') return '活动已归档，不能再核销'
+  if (event.status !== 'live' && event.status !== 'finished') return '活动尚未开始抽奖'
+  if (event.claim_until && event.claim_until.getTime() <= Date.now()) return '领取期限已过，请联系活动负责人'
+  if (event.paused) return '管理员已暂停发奖，请在恢复发奖后重新查验'
+  return null
 }
 
 export async function publish(db,e,run,body) {

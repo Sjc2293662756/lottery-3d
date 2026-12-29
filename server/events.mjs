@@ -6,7 +6,7 @@ import { join,resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHmac } from 'node:crypto'
 import { folder, root, hash, token, transaction, poolFor, queries, matches, secret } from './db.mjs'
-import { check, text, person, image, insertGuest, rosterChanged, validatePrizes, publicEvent, lockSnapshot, publish, checkIssue } from './domain.mjs'
+import { check, text, person, image, insertGuest, rosterChanged, validatePrizes, publicEvent, lockSnapshot, publish, claimBlockReason } from './domain.mjs'
 
 const cookie = (req,key) => req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(key+'='))?.slice(key.length+1) || ''
 const roles = ['owner','operator','host','staff']
@@ -71,13 +71,17 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
   const lookup = (store,e,raw) => store.one('SELECT id,num,name,eligible FROM participants WHERE event_id=? AND ticket=?',e.id,hash(raw))
   api.get('/public/:code',async(req,res)=>{
     const e=await db.one('SELECT id,title,mode,status,code,legacy_hash,paused,claim_until FROM events WHERE code=?',req.params.code)
-    check(e && e.status!=='archived','活动已归档或链接无效',404)
+    check(e,'活动链接无效，请重新扫码',404)
+    check(e.status!=='archived','活动已归档，领取已结束',410)
     const p=await lookup(db,e,presented(req,e))
     const guest=p && {name:p.name,num:p.num,eligible:p.eligible}
     if(p){
       const win=await db.one('SELECT id,prize,state,redeemed FROM awards WHERE event_id=? AND active_pid=?',e.id,p.id)
-      if(win) Object.assign(guest,{prize:win.prize,redeemed:win.redeemed,state:win.state,
-        claim:win.state==='issued' && !e.paused && (!e.claim_until || e.claim_until>Date.now()) ? win.id+'.'+sign(win.id):null})
+      if(win) {
+        const blocked = claimBlockReason(e, win)
+        Object.assign(guest, {prize:win.prize, redeemed:win.redeemed, state:win.state, blocked,
+          claim: blocked ? null : win.id+'.'+sign(win.id)})
+      }
     }
     res.json({title:e.title,status:e.status,mode:e.mode,locked:Number(e.status!=='open'),guest})
   })
@@ -384,18 +388,21 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
         only(role,'staff')
         const e=await tx.one("SELECT id FROM events WHERE id=? AND mode='import'",b.eventId)
         check(e,'仅限导入活动')
-        award=await tx.one('SELECT a.id,a.event_id FROM awards a JOIN participants p ON a.active_pid=p.id AND p.event_id=a.event_id WHERE a.event_id=? AND p.num=?',b.eventId,b.num)
+        check(Number.isSafeInteger(b.num) && b.num > 0,'请输入有效的幸运号')
+        // 优先查当前奖品，已作废且未再中奖时仍能提示具体原因。
+        award=await tx.one("SELECT a.id,a.event_id FROM participants p JOIN awards a ON a.pid=p.id AND a.event_id=p.event_id WHERE p.event_id=? AND p.num=? ORDER BY a.state='void',a.issued DESC LIMIT 1",b.eventId,b.num)
       } else {
         const code=text(b.code,128,true)
         const [key]=code.split('.')
         award=code===key+'.'+sign(key)?await tx.one('SELECT id,event_id FROM awards WHERE id=?',key):
           await tx.one('SELECT id,event_id FROM awards WHERE legacy_claim=?',hash(code))
       }
-      check(award,'无有效奖品',404)
+      check(award,b.manual ? '尚无已同步的中奖记录，请核对幸运号或等待结果同步' : '领奖码无效，请从本人签到页重新出示',404)
       const e=await current(tx,award.event_id)
       only(await roleFor(tx,req.staff,e.id),'staff')
       const info=await tx.one('SELECT a.id,p.name,p.num,a.prize,a.redeemed,a.state FROM awards a JOIN participants p ON a.pid=p.id AND p.event_id=a.event_id WHERE a.id=? FOR UPDATE',award.id)
-      check(info.state!=='void','领奖码已撤销',409)
+      const blocked = claimBlockReason(e,info)
+      check(info && info.state!=='void',blocked,409)
       if(b.confirm){
         const requestId=text(b.requestId,96,true)
         const prev=await tx.one('SELECT fingerprint,response FROM receipts WHERE event_id=? AND actor=? AND request_id=?',e.id,req.staff.username,requestId)
@@ -404,14 +411,16 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
           check(prev.fingerprint===hash(info.id),'请求已被使用',409)
           return prev.response
         }
-        check(info.state==='issued','已核销或冻结中',409)
-        checkIssue(e)
+        // 查验后可能暂停、冻结或已被他人领取，必须在活动与奖品行锁内再次校验。
+        check(!blocked,blocked,409)
         const changed=await tx.run("UPDATE awards SET state='redeemed',redeemed=UTC_TIMESTAMP(3),redeemed_by=? WHERE id=? AND state='issued'",req.staff.username,info.id)
         check(changed.affectedRows===1,'已核销',409)
         await tx.audit(e.id,req.staff.username,'领奖核销',info.id+(b.manual?' 人工核对':' 扫码'))
         info.state='redeemed'
         info.redeemed=new Date()
         await tx.run('INSERT INTO receipts VALUES(?,?,?,?,?)',e.id,req.staff.username,requestId,hash(info.id),JSON.stringify(info))
+      } else if (blocked) {
+        info.blocked = blocked
       }
       return info
     })
