@@ -1,7 +1,26 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {fixture} from './event-fixture.mjs'
-import {token} from './db.mjs'
+import {token,hash} from './db.mjs'
+import {readBackup,restore} from './backup.mjs'
+import {join} from 'node:path'
+
+test('备份加密、完整性校验、非空库保护和换密撤销会话',async t=>{
+  const {admin,client,username,password,pool,directory}=await fixture(t)
+  const {id}=await admin('events',{title:'备份验证'})
+  const report=await admin('backup',{})
+  const path=join(directory,'backups',report.latest)
+  const items=await readBackup(path,hash(password))
+  assert.ok(items.some(i=>i.table==='events'&&i.row.id===id))
+  assert.ok(!items.some(i=>i.table==='sessions'))
+  await assert.rejects(()=>readBackup(path,token()))
+  await assert.rejects(()=>restore(pool,directory,items),/空库/)
+  const newPassword=token()
+  await admin('password',{currentPassword:'错误',newPassword},403)
+  await admin('password',{currentPassword:password,newPassword})
+  await admin('events',null,401)
+  await client()('sessions',{username,password:newPassword})
+})
 
 test('补领一次性、换码、动态领奖、分批加奖和双人复核',async t=>{
   let time=1800000000000

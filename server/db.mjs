@@ -90,7 +90,7 @@ export async function prepare(pool, directory, schemaOnly=false) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const pool = poolFor('setup')
   try {
-    await prepare(pool, folder)
+    await prepare(pool, folder, process.argv.includes('--schema-only'))
     console.log('MySQL 结构已就绪，首次登录信息位于', join(folder, 'access.json'))
   } finally { await pool.end() }
 }

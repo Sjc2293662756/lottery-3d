@@ -12,6 +12,7 @@
     "meeting": "node server/meeting.mjs",
     "mysql:local": "node server/mysql-local.mjs",
     "db:prepare": "node server/db.mjs",
+    "db:backup": "node server/backup.mjs",
     "db:migrate": "node server/migrate.mjs",
     "build:events": "tsc --noEmit && vite build --mode events --base / --outDir dist-events",
     "events": "node server/events.mjs",

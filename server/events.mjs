@@ -1,5 +1,6 @@
 import { setTicket, issueCode, recover, recoveryLink, bonus, review } from './operations.mjs'
 import { signupHandler } from './signups.mjs'
+import { backupService } from './backup.mjs'
 import express from 'express'
 import { remapScenes, validateAppearance } from './appearance.mjs'
 import { rateLimit } from 'express-rate-limit'
@@ -28,6 +29,8 @@ export function createEvents({pool, directory=folder, origin, signingKey, now=Da
   const app = express()
   const api = express.Router()
   const db = queries(pool)
+  const backups=backupService(pool,directory,signingKey)
+  app.locals.backups=backups
   const options = {httpOnly:true,secure:url.protocol==='https:',sameSite:'lax',path:'/api',maxAge:86400000}
   const limit = max => rateLimit({windowMs:60000,limit:max,message:{error:'请求频繁，请稍后重试'}})
   app.disable('x-powered-by')
@@ -209,6 +212,30 @@ export function createEvents({pool, directory=folder, origin, signingKey, now=Da
   api.get('/events',async(req,res)=>{
     const list=await db.run('SELECT e.id,e.title,e.status,e.mode,e.created_at AS created,r.permission,(SELECT COUNT(*) FROM participants p WHERE p.event_id=e.id AND eligible=1) AS total FROM events e LEFT JOIN event_roles r ON r.event_id=e.id AND r.username=? WHERE ?=1 OR r.permission IS NOT NULL ORDER BY created_at DESC',req.staff.username,req.staff.is_admin)
     res.json({user:req.staff,events:list})
+  })
+  api.get('/backup',async(req,res)=>{
+    check(req.staff.is_admin,'需要系统管理员',403)
+    res.json(await backups.report())
+  })
+  api.post('/backup',limit(4),async(req,res)=>{
+    check(req.staff.is_admin,'需要系统管理员',403)
+    await backups.create()
+    res.json(await backups.report())
+  })
+  api.post('/password',limit(12),async(req,res)=>{
+    const {currentPassword,newPassword,username=req.staff.username}=req.body
+    check(req.staff.is_admin || username===req.staff.username,'无权重置其他账号',403)
+    const value=text(newPassword,128,true)
+    check(value.length>=12,'口令至少 12 位')
+    const user=await db.one('SELECT secret FROM accounts WHERE username=?',req.staff.username)
+    check(await matches(text(currentPassword,128,true),user.secret),'当前口令不正确',403)
+    const digest=await secret(value)
+    await transaction(pool,async tx=>{
+      const updated=await tx.run('UPDATE accounts SET secret=? WHERE username=?',digest,username)
+      check(updated.affectedRows,'账号不存在',404)
+      await tx.run('DELETE FROM sessions WHERE username=?',username)
+    })
+    res.json({ok:true})
   })
   api.post('/accounts',async(req,res)=>{
     const {username,password,enabled}=req.body
@@ -474,5 +501,7 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
   const origin=process.env.EVENTS_ORIGIN || 'http://127.0.0.1:'+port
   const {signingKey}=JSON.parse(readFileSync(join(folder,'access.json'),'utf8'))
   const app=createEvents({pool,origin,signingKey})
+  void app.locals.backups.schedule()
+  setInterval(()=>void app.locals.backups.schedule(),3600000).unref()
   app.listen(port,'127.0.0.1',2048,()=>console.log('活动管理 '+origin+'/admin'))
 }
