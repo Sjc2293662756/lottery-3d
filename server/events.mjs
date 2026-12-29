@@ -1,3 +1,5 @@
+import { setTicket, issueCode, recover, recoveryLink, bonus, review } from './operations.mjs'
+import { signupHandler } from './signups.mjs'
 import express from 'express'
 import { remapScenes, validateAppearance } from './appearance.mjs'
 import { rateLimit } from 'express-rate-limit'
@@ -18,7 +20,7 @@ const current = (db,id) => db.one('SELECT * FROM events WHERE id=? FOR UPDATE',i
 const nextStatus = { open:['draft','open'], finish:['live','finished'], archive:['finished','archived'] }
 
 
-export function createEvents({pool, directory=folder, origin, signingKey}) {
+export function createEvents({pool, directory=folder, origin, signingKey, now=Date.now}) {
   check(signingKey?.length>=32,'缺少服务密钥')
   const sign = x => createHmac('sha256',signingKey).update(x).digest('hex')
   const url = new URL(origin)
@@ -70,43 +72,37 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
   const presented = (req,e) => cookie(req,ticketKey(e.id)) || (e.legacy_hash ? cookie(req,'ticket') : '')
   const lookup = (store,e,raw) => store.one('SELECT id,num,name,eligible FROM participants WHERE event_id=? AND ticket=?',e.id,hash(raw))
   api.get('/public/:code',async(req,res)=>{
-    const e=await db.one('SELECT id,title,mode,status,code,legacy_hash,paused,claim_until FROM events WHERE code=?',req.params.code)
+    const e=await db.one('SELECT id,title,mode,status,code,legacy_hash,paused,claim_until FROM events WHERE code=? OR id=(SELECT event_id FROM old_links WHERE code=?)',req.params.code,req.params.code)
     check(e,'活动链接无效，请重新扫码',404)
     check(e.status!=='archived','活动已归档，领取已结束',410)
     const p=await lookup(db,e,presented(req,e))
     const guest=p && {name:p.name,num:p.num,eligible:p.eligible}
     if(p){
-      const win=await db.one('SELECT id,prize,state,redeemed FROM awards WHERE event_id=? AND active_pid=?',e.id,p.id)
-      if(win) {
-        const blocked = claimBlockReason(e, win)
-        Object.assign(guest, {prize:win.prize, redeemed:win.redeemed, state:win.state, blocked,
-          claim: blocked ? null : win.id+'.'+sign(win.id)})
+      const ticket=presented(req,e)
+      if(!cookie(req,'renew_'+e.id)){
+        setTicket(res,options,e,ticket)
+        res.cookie('renew_'+e.id,'1',{...options,maxAge:86400000})
       }
+      const wins=await db.run("SELECT a.id,a.prize,a.state,a.redeemed,x.title,x.status,x.claim_until,x.paused FROM awards a JOIN events x ON x.id=a.event_id LEFT JOIN additional_draws d ON a.event_id=d.event_id WHERE a.active_pid=? AND (a.event_id=? OR d.parent_id=?) ORDER BY a.issued DESC",p.id,e.id,e.id)
+      const awards=wins.map(win=>{
+        const blocked=claimBlockReason(win,win)
+        return {id:win.id,title:win.title,prize:win.prize,redeemed:win.redeemed,state:win.state,blocked,
+          ...(blocked ? {claim:null} : issueCode(sign,win.id,hash(ticket),now()))}
+      })
+      Object.assign(guest,awards[0],{awards})
     }
+    if(e.code!==req.params.code && !p)check(false,'签到码已更换，请扫描最新的大屏二维码',410)
     res.json({title:e.title,status:e.status,mode:e.mode,locked:Number(e.status!=='open'),guest})
   })
-  api.post('/public/:code/checkins',limit(1800),async(req,res)=>{
-    const input=person(req.body)
-    const requestId=text(req.body.requestId,80,true)
-    check(/^[a-f0-9]{48}$/.test(requestId),'请刷新签到页重试')
-    check(!req.body.avatar || req.body.avatar.length<=32000,'头像过大，请重新选择')
-    const saved=await transaction(pool,async tx=>{
+  api.post('/public/:code/recover',limit(60),async(req,res)=>{
+    const result=await transaction(pool,async tx=>{
       const e=await tx.one('SELECT * FROM events WHERE code=? FOR UPDATE',req.params.code)
-      check(e,'活动不存在',404)
-      const key=sign(e.id+':'+requestId)
-      const old=presented(req,e)
-      if(old && await lookup(tx,e,old)) return {id:e.id,key:old}
-      const duplicate=await lookup(tx,e,key)
-      if(!duplicate){
-        check(e.status==='open' && e.mode==='scan','本场未开放扫码签到',409)
-        const avatar=image(directory,req.body.avatar)
-        await insertGuest(tx,e,input,hash(key),avatar)
-        await rosterChanged(tx,e)
-      }
-      return {id:e.id,key}
+      return {e,ticket:await recover(tx,e,req.body)}
     })
-    res.cookie(ticketKey(saved.id),saved.key,{...options,maxAge:7*86400000}).json({ok:true})
+    setTicket(res,options,result.e,result.ticket)
+    res.json({ok:true})
   })
+  api.post('/public/:code/checkins',limit(1800),signupHandler({pool,directory,sign,presented,options}))
 
   // 大屏与后台登录分离，配对码只用一次。
   const deviceKey=id=>'display_'+id
@@ -250,11 +246,12 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
     check(e,'活动不存在',404)
     if(role==='staff') return res.json({role,event:publicEvent(e)})
     const people=await db.run('SELECT '+guestFields+' FROM participants WHERE event_id=? ORDER BY num',id)
-    const awards=await db.run('SELECT a.id,a.pid,p.name,p.num,a.prize,a.state,a.redeemed,a.redeemed_by AS worker,a.draw_index AS drawIndex FROM awards a JOIN participants p ON a.pid=p.id AND a.event_id=p.event_id WHERE a.event_id=? ORDER BY a.issued DESC',id)
+    const awards=await db.run('SELECT a.id,a.pid,p.name,p.num,p.department,a.prize,a.prize_id AS prizeId,a.state,a.redeemed,a.redeemed_by AS worker,a.draw_index AS drawIndex,r.requested_by AS reviewerRequest,r.reason AS reviewReason,r.decision FROM awards a JOIN participants p ON a.pid=p.id AND a.event_id=p.event_id LEFT JOIN claim_reviews r ON r.award_id=a.id WHERE a.event_id=? ORDER BY a.issued DESC',id)
     const logs=role==='owner'?await db.run('SELECT action,actor,detail,created_at AS time FROM audit_log WHERE event_id=? ORDER BY seq DESC LIMIT 100',id):[]
     const accounts=req.staff.is_admin?await db.run('SELECT a.username,a.enabled,r.permission FROM accounts a LEFT JOIN event_roles r ON a.username=r.username AND r.event_id=? WHERE a.is_admin=0',id):[]
     const run=await db.one('SELECT revision,correction FROM runs WHERE event_id=?',id)
-    res.json({role,event:{...publicEvent(e),prizes:e.prizes,lastSeen:e.last_seen,paired:!!e.device,paused:!!e.paused,pending:!!e.pending,revision:run?.revision??0,correcting:!!run?.correction},people,awards,logs,accounts})
+    const link=await db.one('SELECT parent_id FROM additional_draws WHERE event_id=?',id)
+    res.json({role,event:{...publicEvent(e),parentId:link?.parent_id,claimUntil:e.claim_until,prizes:e.prizes,lastSeen:e.last_seen,paired:!!e.device,paused:!!e.paused,pending:!!e.pending,revision:run?.revision??0,correcting:!!run?.correction},people,awards,logs,accounts})
   })
   api.post('/events/:id/:op',async(req,res)=>{
     const {id,op}=req.params
@@ -264,7 +261,7 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
       const e=await current(tx,id)
       check(e,'活动不存在',404)
       const role=await roleFor(tx,req.staff,id)
-      only(role,...(['approve','participant','import','preview'].includes(op)?['operator']:op==='pair'?['host']:[]))
+      only(role,...(['approve','participant','import','preview'].includes(op)?['operator']:op==='pair'?['host']:op==='review' && b.decision==='request'?['staff']:[]))
       const prior=b.requestId && await tx.one('SELECT fingerprint,response FROM receipts WHERE event_id=? AND actor=? AND request_id=?',id,username,b.requestId)
       const fp=hash(op+JSON.stringify(b))
       if(prior){
@@ -274,7 +271,18 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
       check(e.status!=='archived' || ['export','role'].includes(op),'活动已归档',409)
       let response={ok:true}
       let detail=''
-      if(op==='configure'){
+      if(op==='recover'){
+        return recoveryLink(tx,e,b,username)
+      } else if(op==='rotate'){
+        check(e.mode==='scan' && e.status==='open' && b.version===e.version,'只能更换正在开放的签到码',409)
+        await tx.run('INSERT INTO old_links VALUES(?,?)',e.code,id)
+        await tx.run('UPDATE events SET code=?,version=version+1 WHERE id=?',token(),id)
+      } else if(op==='bonus'){
+        response=await bonus(tx,e,b,username,directory)
+        detail=response.id
+      } else if(op==='review'){
+        detail=await review(tx,e,b,username)
+      } else if(op==='configure'){
         editable(e)
         check(b.version===e.version,'规则已被更新',409)
         const prizes=validatePrizes(b.prizes,directory,e.prizes)
@@ -368,7 +376,10 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
           detail=text(b.reason,160,true)
           await tx.run('UPDATE events SET claim_until=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 7 DAY) WHERE id=?',id)
         }
-        if(op==='archive') detail=text(b.reason,160,true)
+        if(op==='archive') {
+          check(!await tx.one("SELECT e.id FROM additional_draws d JOIN events e ON d.event_id=e.id WHERE d.parent_id=? AND e.status<>'archived'",id),'请先处理并归档加奖活动',409)
+          detail=text(b.reason,160,true)
+        }
         await tx.run('UPDATE events SET status=?,version=version+1 WHERE id=?',nextStatus[op][1],id)
       }
       await tx.audit(id,username,op,detail)
@@ -382,7 +393,7 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
   api.post('/claims',limit(240),async(req,res)=>{
     const b=req.body
     const result=await transaction(pool,async tx=>{
-      let award
+      let award, ticketCode
       if(b.manual){
         const role=await roleFor(tx,req.staff,b.eventId)
         only(role,'staff')
@@ -394,13 +405,27 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
       } else {
         const code=text(b.code,128,true)
         const [key]=code.split('.')
-        award=code===key+'.'+sign(key)?await tx.one('SELECT id,event_id FROM awards WHERE id=?',key):
-          await tx.one('SELECT id,event_id FROM awards WHERE legacy_claim=?',hash(code))
+        if(/^[a-f0-9]{32}\.\d{13}\.[a-f0-9]{64}$/.test(code)){
+          ticketCode=code
+          award=await tx.one('SELECT id,event_id FROM awards WHERE id=?',key)
+        }else{
+          check(code!==key+'.'+sign(key),'旧领奖码已失效，请刷新个人签到页',410)
+          award=await tx.one("SELECT id,event_id FROM awards WHERE legacy_claim=? AND state='redeemed'",hash(code))
+        }
       }
       check(award,b.manual ? '尚无已同步的中奖记录，请核对幸运号或等待结果同步' : '领奖码无效，请从本人签到页重新出示',404)
       const e=await current(tx,award.event_id)
       only(await roleFor(tx,req.staff,e.id),'staff')
-      const info=await tx.one('SELECT a.id,p.name,p.num,a.prize,a.redeemed,a.state FROM awards a JOIN participants p ON a.pid=p.id AND p.event_id=a.event_id WHERE a.id=? FOR UPDATE',award.id)
+      const info=await tx.one('SELECT a.id,p.name,p.num,p.department,p.avatar,a.prize,a.redeemed,a.state FROM awards a JOIN participants p ON a.pid=p.id AND p.event_id=a.event_id WHERE a.id=? FOR UPDATE',award.id)
+      let expired=false
+      if(ticketCode){
+        const [key,until]=ticketCode.split('.')
+        const owner=await tx.one('SELECT p.ticket FROM awards a LEFT JOIN additional_draws d ON d.event_id=a.event_id JOIN participants p ON p.event_id=COALESCE(d.parent_id,a.event_id) AND p.id=a.pid WHERE a.id=? FOR UPDATE',key)
+        check(owner?.ticket && ticketCode===key+'.'+until+'.'+sign(key+':'+until+':'+owner.ticket),'凭证已更换，请重新扫码',410)
+        expired=Number(until)<=now()
+      }
+      info.eventId=e.id
+      if(expired && !b.confirm) check(false,'领奖码已过期，请扫描最新二维码',410)
       const blocked = claimBlockReason(e,info)
       check(info && info.state!=='void',blocked,409)
       if(b.confirm){
@@ -409,8 +434,10 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
         check(info.id===b.awardId,'请重新查验',409)
         if(prev){
           check(prev.fingerprint===hash(info.id),'请求已被使用',409)
+          check(!prev.response.revoked,'原核销已更正，请重新查验',409)
           return prev.response
         }
+        check(!expired,'领奖码已过期，请扫描最新二维码',410)
         // 查验后可能暂停、冻结或已被他人领取，必须在活动与奖品行锁内再次校验。
         check(!blocked,blocked,409)
         const changed=await tx.run("UPDATE awards SET state='redeemed',redeemed=UTC_TIMESTAMP(3),redeemed_by=? WHERE id=? AND state='issued'",req.staff.username,info.id)
@@ -442,10 +469,10 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
 
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const pool=poolFor()
-  check(await queries(pool).one('SELECT version FROM schema_history WHERE version=2'),'请先执行 pnpm db:prepare')
+  check(await queries(pool).one('SELECT version FROM schema_history WHERE version=3'),'请先执行 pnpm db:prepare')
   const port=Number(process.env.EVENTS_PORT || 18184)
   const origin=process.env.EVENTS_ORIGIN || 'http://127.0.0.1:'+port
   const {signingKey}=JSON.parse(readFileSync(join(folder,'access.json'),'utf8'))
   const app=createEvents({pool,origin,signingKey})
-  app.listen(port,'127.0.0.1',()=>console.log('活动管理 '+origin+'/admin'))
+  app.listen(port,'127.0.0.1',2048,()=>console.log('活动管理 '+origin+'/admin'))
 }

@@ -73,4 +73,29 @@ CREATE TABLE IF NOT EXISTS audit_log (
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), INDEX(event_id,seq)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
+CREATE TABLE IF NOT EXISTS ticket_recovery (
+  event_id VARCHAR(48) NOT NULL, pid CHAR(32) NOT NULL, digest CHAR(64) UNIQUE NOT NULL,
+  expires_at DATETIME(3) NOT NULL, PRIMARY KEY(event_id,pid),
+  FOREIGN KEY(event_id,pid) REFERENCES participants(event_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE IF NOT EXISTS old_links (
+  code VARCHAR(48) PRIMARY KEY, event_id VARCHAR(48) NOT NULL,
+  FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE IF NOT EXISTS additional_draws (
+  event_id VARCHAR(48) PRIMARY KEY, parent_id VARCHAR(48) NOT NULL,
+  scope ENUM('remaining','all') NOT NULL, parent_revision BIGINT UNSIGNED NOT NULL,
+  FOREIGN KEY(event_id) REFERENCES events(id), FOREIGN KEY(parent_id) REFERENCES events(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE IF NOT EXISTS claim_reviews (
+  award_id CHAR(32) PRIMARY KEY, event_id VARCHAR(48) NOT NULL,
+  requested_by VARCHAR(48) NOT NULL, reason VARCHAR(160) NOT NULL,
+  requested_at DATETIME(3) NOT NULL, decision VARCHAR(20) NULL, reviewer VARCHAR(48) NULL,
+  FOREIGN KEY(award_id) REFERENCES awards(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
 INSERT IGNORE INTO schema_history(version) VALUES(1);
+INSERT IGNORE INTO schema_history(version) VALUES(3);

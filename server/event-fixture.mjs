@@ -5,7 +5,7 @@ import { createServer } from 'node:net'
 import { poolFor, prepare, queries, hash, token, secret } from './db.mjs'
 import { createEvents } from './events.mjs'
 
-export async function fixture(t) {
+export async function fixture(t,options={}) {
   const directory=mkdtempSync(join(tmpdir(),'lottery-test-'))
   const pool=poolFor('test')
   const db=queries(pool)
@@ -16,8 +16,8 @@ export async function fixture(t) {
   t.after(async()=>{
     server?.close()
     try {
-      for(const id of ids) {
-        for(const table of ['awards','publications','runs','participants','receipts','event_roles','audit_log']) await db.run('DELETE FROM '+table+' WHERE event_id=?',id)
+      for(const id of Array.from(ids).reverse()) {
+        for(const table of ['additional_draws','ticket_recovery','old_links','claim_reviews','awards','publications','runs','participants','receipts','event_roles','audit_log']) await db.run('DELETE FROM '+table+' WHERE event_id=?',id)
         await db.run('DELETE FROM events WHERE id=?',id)
       }
       await db.run('DELETE FROM sessions WHERE username=?',username)
@@ -32,8 +32,8 @@ export async function fixture(t) {
   const port=probe.address().port
   await new Promise(resolve=>probe.close(resolve))
   const origin='http://127.0.0.1:'+port
-  const app=createEvents({pool,directory,origin,signingKey:hash(password)})
-  server=app.listen(port,'127.0.0.1')
+  const app=createEvents({pool,directory,origin,signingKey:hash(password),...options})
+  server=app.listen(port,'127.0.0.1',2048)
   await new Promise(resolve=>server.once('listening',resolve))
   function client(){
     const jar=new Map()
@@ -44,7 +44,7 @@ export async function fixture(t) {
       const data=await response.json()
       if(expected===null) return response.status
       if(response.status!==expected) throw new Error(path+' '+response.status+' '+data.error)
-      if(path==='events' && body && data.id) ids.add(data.id)
+      if((path==='events'||path.endsWith('/bonus')) && body && data.id) ids.add(data.id)
       return data
     }
   }
