@@ -10,6 +10,7 @@ import { createVerificationPackage, downloadVerificationFile, ensureSeedCommit, 
 import type { VerifyResult } from '../core/lottery-fairness'
 import { verifyVerificationPackage } from '../core/fairness-package'
 import { planProgressRestore, summarizeProgress } from '../core/progress-restore'
+import { screenId } from '../core/scope'
 import type { RestoreSummary } from '../core/progress-restore'
 import { appConfirm, toast } from './feedback'
 import { useOnEscape } from './useOnEscape'
@@ -243,9 +244,9 @@ export default function LotteryFairness({ onClose, controlConnected = false, onR
       </section>
 
       <section className="restore-entry">
-        <button type="button" className="restore-btn" disabled={busy || restoring || restoreUnavailable !== null} onClick={() => restoreInput.current?.click()}>从验证文件恢复进度</button>
+        <button type="button" className="restore-btn" disabled={!!screenId || busy || restoring || restoreUnavailable !== null} onClick={() => restoreInput.current?.click()}>从验证文件恢复进度</button>
         <input ref={restoreInput} className="restore-input" type="file" accept=".json,application/json" hidden onChange={handleRestore} />
-        <span className="hint">{restoreUnavailable ?? '换机或浏览器数据丢失时使用：先导入这场活动的配置，再选择之前下载的验证文件'}</span>
+        <span className="hint">{screenId ? '联机活动换机时，请先备份验证文件，撤销原设备并在新设备上配对恢复。' : restoreUnavailable ?? '换机或浏览器数据丢失时使用：先导入这场活动的配置，再选择之前下载的验证文件'}</span>
       </section>
       {restoreError && <div className="restore-result fail" role="alert">{restoreError}</div>}
 

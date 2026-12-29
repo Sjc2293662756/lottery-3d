@@ -100,7 +100,10 @@ export async function publish(db,e,run,body) {
     check(run.correction && old.state==='held' && run.correction.targets.includes(old.pid),'不能移除已领取或未申请更正的中奖',409)
     await db.run("UPDATE awards SET state='void' WHERE id=?",old.id)
   }
-  await db.run('INSERT INTO publications(event_id,revision,content_hash) VALUES(?,?,?)',e.id,revision,fingerprint)
+  check(Number.isSafeInteger(body.logLength) && body.logLength>0 && winners.every(w=>w.drawIndex<body.logLength),'抽奖流水长度不符')
+  const previous=await db.one('SELECT log_length FROM publications WHERE event_id=? AND revision=?',e.id,run.revision)
+  check(!previous || body.logLength>=previous.log_length,'不能回退已发布的流水',409)
+  await db.run('INSERT INTO publications(event_id,revision,content_hash,log_length) VALUES(?,?,?,?)',e.id,revision,fingerprint,body.logLength)
   await db.run('UPDATE runs SET revision=?,correction=NULL WHERE event_id=?',revision,e.id)
   await db.run('UPDATE events SET pending=0,last_seen=UTC_TIMESTAMP(3) WHERE id=?',e.id)
   return {revision}

@@ -43,7 +43,7 @@ export interface LotteryConfig {
   takeRejectedNotice(): boolean; // 本次启动有旧进度被拒绝时返回 true，只返回一次
   clearLocalStorage(): boolean; // 成功后当前场次只读，调用方须刷新
   // 用已通过 planProgressRestore 的存档替换正式进度。失败时存储和内存都不变；成功后由调用方刷新页面。
-  replaceProgress(saved: SavedProgress): { ok: true } | { ok: false; reason: string };
+  replaceProgress(saved: SavedProgress, serverRevision?: number): { ok: true } | { ok: false; reason: string };
 }
 
 // 优先使用用户配置，否则用内置默认
@@ -179,10 +179,10 @@ function serializeProgress(revision: number): string {
 // 正式进度的唯一写入路径。过期时不写（不用本窗口的旧内存覆盖别的窗口写入的新进度），
 // 写入抛错时返回 failed，由调用方决定怎么提示。
 let lastWriteError: unknown = null;
-function writeProgress(): 'written' | 'stale' | 'failed' {
+function writeProgress(serverRevision = 0): 'written' | 'stale' | 'failed' {
   if (rehearsal) return 'stale';
   if (checkProgressStale()) return 'stale';
-  const revision = knownRevision + 1;
+  const revision = Math.max(knownRevision, serverRevision) + 1;
   try {
     localStorage.setItem(localStorageKey, serializeProgress(revision));
     knownRevision = revision;
@@ -312,7 +312,10 @@ const lotteryConfig: LotteryConfig = {
     }
     applySavedProgress(saved);
   },
-  replaceProgress(saved) {
+  replaceProgress(saved, serverRevision = 0) {
+    if (!Number.isSafeInteger(serverRevision) || serverRevision < 0 || serverRevision >= Number.MAX_SAFE_INTEGER) {
+      return { ok: false, reason: '无效的服务端版本' };
+    }
     const staleReason = '其他窗口已更新进度，请关闭其他正式窗口后刷新页面再试';
     if (rehearsal) return { ok: false, reason: '彩排不读写正式进度' };
     if (checkProgressStale()) return { ok: false, reason: staleReason };
@@ -361,8 +364,8 @@ const lotteryConfig: LotteryConfig = {
       lotteryConfig.drawLog = snapshot.drawLog;
     };
     applySavedProgress(saved);
-    // 走正常写入路径：过期检查和 revision 递增都在里面。写入失败不发 storage-error，由调用方提示。
-    const result = writeProgress();
+    // 换机时从已核对的服务端版本继续递增，仍须通过本机过期检查。
+    const result = writeProgress(serverRevision);
     // 读回核对：确认存储里就是刚才的内容，否则刷新后旧进度会重新生效，主持人以为恢复成功。
     let confirmed = false;
     if (result === 'written') {

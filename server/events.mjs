@@ -84,7 +84,7 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
     const input=person(req.body)
     const requestId=text(req.body.requestId,80,true)
     check(/^[a-f0-9]{48}$/.test(requestId),'请刷新签到页重试')
-    const avatar=image(directory,req.body.avatar)
+    check(!req.body.avatar || req.body.avatar.length<=32000,'头像过大，请重新选择')
     const saved=await transaction(pool,async tx=>{
       const e=await tx.one('SELECT * FROM events WHERE code=? FOR UPDATE',req.params.code)
       check(e,'活动不存在',404)
@@ -94,6 +94,7 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
       const duplicate=await lookup(tx,e,key)
       if(!duplicate){
         check(e.status==='open' && e.mode==='scan','本场未开放扫码签到',409)
+        const avatar=image(directory,req.body.avatar)
         await insertGuest(tx,e,input,hash(key),avatar)
         await rosterChanged(tx,e)
       }
@@ -147,7 +148,11 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
       const op=req.params.op
       const run=await tx.one('SELECT * FROM runs WHERE event_id=? FOR UPDATE',e.id)
       check(run && ['locked','live'].includes(e.status),'活动尚未锁定或已结束',409)
-      if(op==='snapshot') return {id:run.id,snapshot:run.snapshot,revision:run.revision,epoch:e.epoch,binding:run.binding,appearance:e.appearance,correction:run.correction}
+      if(op==='snapshot') {
+        const published=await tx.run("SELECT pid,prize_id AS prizeId,draw_index AS drawIndex FROM awards WHERE event_id=? AND state<>'void'",e.id)
+        const last=await tx.one('SELECT log_length FROM publications WHERE event_id=? AND revision=?',e.id,run.revision)
+        return {id:run.id,snapshot:run.snapshot,revision:run.revision,epoch:e.epoch,binding:run.binding,appearance:e.appearance,correction:run.correction,published,logLength:last?.log_length||0}
+      }
       check(b.runId===run.id && b.epoch===e.epoch,'请重新载入正式设备',409)
       if(op==='bind'){
         check(text(b.binding,128,true) && (!run.binding || run.binding===b.binding),'已有另一份抽奖进度，请恢复原存档',409)
@@ -415,7 +420,7 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
 
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const pool=poolFor()
-  await pool.query('SELECT version FROM schema_history WHERE version=1')
+  check(await queries(pool).one('SELECT version FROM schema_history WHERE version=2'),'请先执行 pnpm db:prepare')
   const port=Number(process.env.EVENTS_PORT || 18184)
   const origin=process.env.EVENTS_ORIGIN || 'http://127.0.0.1:'+port
   const {signingKey}=JSON.parse(readFileSync(join(folder,'access.json'),'utf8'))

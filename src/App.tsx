@@ -9,7 +9,7 @@ const EventStage = lazy(() => import('./events/EventStage'))
 export default function App() {
   const params = new URLSearchParams(window.location.search)
   const isControl = params.get('mode') === 'control'
-  if (screenId && !params.has('mode')) return <Suspense fallback={null}><EventStage /></Suspense>
+  if (screenId && !isControl && params.get('mode') !== 'rehearsal') return <Suspense fallback={null}><EventStage /></Suspense>
   if (!params.has('mode') && params.get('meet') === 'draw') {
     return <Suspense fallback={null}><MeetingStage /></Suspense>
   }

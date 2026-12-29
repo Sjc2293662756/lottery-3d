@@ -70,6 +70,9 @@ export async function matches(password, stored) {
 export async function prepare(pool, directory, schemaOnly=false) {
   const sql = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8')
   for (const stmt of sql.split(';')) if (stmt.trim()) await pool.query(stmt)
+  const [columns]=await pool.query("SHOW COLUMNS FROM publications LIKE 'log_length'")
+  if(!columns.length) await pool.query('ALTER TABLE publications ADD COLUMN log_length INT UNSIGNED NOT NULL DEFAULT 0')
+  await pool.query('INSERT IGNORE INTO schema_history(version) VALUES(2)')
   if(schemaOnly) return
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const path = join(directory, 'access.json')

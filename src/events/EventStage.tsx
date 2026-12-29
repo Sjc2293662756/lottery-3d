@@ -6,6 +6,7 @@ import lottery, { isActivityStale } from '../views/lottery/core/lottery-config'
 import { gate, progressKey, scoped, screenId } from '../views/lottery/core/scope'
 import { ensureSeedCommit } from '../views/lottery/core/lottery-fairness'
 import { makeConfigApplication } from '../views/lottery/core/config-apply'
+import { planProgressRestore } from '../views/lottery/core/progress-restore'
 import { loadUserConfig, type PrizeConfig } from '../views/lottery/core/config-store'
 import { isSceneId } from '../views/lottery/stage/catalog'
 import { updateStageAppearance } from '../views/lottery/core/stage-appearance'
@@ -19,6 +20,8 @@ interface Run {
   id:string; epoch:number; revision:number; binding:string|null
   snapshot:{title:string;members:{id:string;num:number;name:string;avatar?:string}[];prizes:(PrizeConfig & {id:string})[]}
   appearance:Look; correction:{id:string}|null
+  published:{pid:string;prizeId:string;drawIndex:number}[]
+  logLength:number
 }
 const cacheKey=scoped('eventBinding')
 const revealed=scoped('eventRevealed')
@@ -72,7 +75,7 @@ async function prepare(active:()=>boolean) {
       const local=lottery.prizeList[i]
       return local.name!==p.name || local.count!==p.count || local.everyTimeGet!==p.everyTimeGet
     })) throw new Error('本机与冻结名单或奖项不一致，已停止加载')
-  if(run.binding && run.binding!==lottery.seedCommit) throw new Error('本机没有原抽奖进度，请由负责人恢复原配置和验证文件')
+  if(run.binding && (run.binding!==lottery.seedCommit || (saved()?.revision??0)<run.revision)) throw new Error('本机没有原抽奖进度，请用对应的验证文件恢复')
   if(isActivityStale()) throw new Error('另一窗口已更新进度，请刷新')
   await ensureSeedCommit()
   const record=saved()
@@ -111,7 +114,7 @@ function connect(run:Run) {
       pid:lookup.get(card.id),prizeId:run.snapshot.prizes[index].id,
       drawIndex:lottery.drawLog.findLastIndex(entry=>entry.type==='draw' && !entry.undone && entry.prizeId===prize.id && entry.winnerIds.includes(card.id)),
     })))
-    const receipt=await post<{revision:number}>('results',{...key,base:revision,revision:r.revision,winners,correctionId:run.correction?.id})
+    const receipt=await post<{revision:number}>('results',{...key,base:revision,revision:r.revision,winners,logLength:lottery.drawLog.length,correctionId:run.correction?.id})
     revision=receipt.revision
     run.revision=revision
     run.correction=null
@@ -171,6 +174,9 @@ function connect(run:Run) {
   const timer=window.setInterval(tick,2000)
   const initial=saved()
   if(run.correction)gate.blocked='更正待确认'
+  if(run.correction && initial?.revision===revision && window.confirm('上一次更正未落盘，确认取消冻结并保留原中奖记录？')){
+    void post('cancel',{...key,correctionId:run.correction.id,revision}).catch(e=>fail(explain(e)))
+  }
   if(initial?.drawLog.length && initial.revision>revision && Number(localStorage.getItem(revealed))!==initial.revision){
     const names=initial.drawLog.at(-1).winnerNames.join('、')
     if(window.confirm('发现已保存但未确认公布的记录。请核对后确认发布，涉及 '+names)) mark()
@@ -195,8 +201,34 @@ export default function EventStage(){
   },[])
   useEffect(()=>{if(run)return connect(run)},[run])
   if(run)return <Lottery/>
+  async function recover(file:File){
+    try{
+      const record=await post<Run>('snapshot')
+      if(record.correction)throw new Error('有待处理的更正，请先在原设备核对')
+      const plan=await planProgressRestore(JSON.parse(await file.text()),lottery)
+      if(!plan.ok)throw new Error(plan.reason)
+      const restored=plan.saved
+      const log=restored.drawLog ?? []
+      if(record.binding!==restored.seedCommit || log.length!==record.logLength)throw new Error('备份和已公布场次或流水长度不同')
+      const current=restored.prizeList!.flatMap((prize,i)=>prize.cardListWin.map(card=>{
+        const id=typeof card==='string'?card:card.id
+        const pid=record.snapshot.members[lottery.getUserById(id)!.index].id
+        const drawIndex=log.findLastIndex(entry=>entry.type==='draw' && !entry.undone && entry.winnerIds.includes(id))
+        return {pid,prizeId:record.snapshot.prizes[i].id,drawIndex}
+      }))
+      if(current.length!==record.published.length || current.some(w=>!record.published.some(p=>p.pid===w.pid && p.prizeId===w.prizeId && p.drawIndex===w.drawIndex)))throw new Error('备份与已发奖记录不符')
+      if(!confirm('备份已复算通过，有效中奖 '+current.length+' 人。确认原设备已经停止，使用此进度？'))return
+      const written=lottery.replaceProgress(restored,record.revision)
+      if(!written.ok) throw new Error(written.reason)
+      localStorage.setItem(revealed,String(saved().revision))
+      location.reload()
+    }catch(e){setError(explain(e))}
+  }
   return <main style={{background:'#241329',color:'#ffdea9',minHeight:'100vh',padding:'40vh 8vw',textAlign:'center'}}>
     <h2>{error || '正在核对名单与奖项…'}</h2>
+    {error && loadUserConfig() && <p><label>从验证文件恢复 <input type="file" accept=".json" onChange={e=>{
+      const file=e.target.files?.[0];e.target.value='';if(file)void recover(file)
+    }}/></label></p>}
     {error && <a style={{color:'inherit'}} href="/screen">返回大屏配对</a>}
   </main>
 }

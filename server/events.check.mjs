@@ -66,7 +66,7 @@ test('跨活动隔离、并发发号、排除后按冻结映射开奖、核销�
     await device(screen+'bind',base)
     const pid=run.snapshot.members[1].id
     const winners=[{pid,prizeId:e.prizes[0].id,drawIndex:0}]
-    const publication={...base,base:0,revision:2,winners}
+    const publication={...base,base:0,revision:2,winners,logLength:1}
     await device(screen+'results',publication)
     await device(screen+'results',publication)
     await device(screen+'results',{...publication,winners:[]},409)

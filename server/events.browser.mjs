@@ -107,9 +107,13 @@ test('三端联调：建场、配对、签到、名单过滤、开奖、核销�
     const cfg=await wall.evaluate(id=>JSON.parse(localStorage.getItem('___lottery_config___:'+id)),id)
     expect(cfg.roster.map(p=>p.name)).toEqual(['林晓 · 0001','林晓 · 0003','沈月 · 0004'])
     expect(cfg.roster[1].avatar).toMatch(/^idb:/)
+    await wall.context().setOffline(true)
     await wall.locator('#primaryCta').click()
     await expect(wall.locator('#primaryCta')).toHaveText('停 !',{timeout:14000})
     await wall.locator('#primaryCta').click()
+    await expect(wall.locator('.lottery-wrap')).toHaveAttribute('data-stage-phase','presenting',{timeout:20000})
+    expect((await info()).awards.length).toBe(0)
+    await wall.context().setOffline(false)
     await expect(people[2].getByText(/恭喜获得/)).toBeVisible({timeout:25000})
     await expect(people[1].getByText(/未列入/)).toBeVisible()
     await shot(people[2],'winner')
@@ -119,6 +123,24 @@ test('三端联调：建场、配对、签到、名单过滤、开奖、核销�
     await press(worker,'确认发放并核销')
     await expect(people[2].getByText('奖品已领取')).toBeVisible({timeout:10000})
     expect((await info()).awards.filter(a=>a.state==='redeemed').length).toBe(1)
+    await wall.getByText('回到待机',{exact:true}).click()
+    await wall.locator('.more-btn').click()
+    await wall.locator('.fairness-btn').click()
+    const download=wall.waitForEvent('download')
+    await press(wall,'下载验证文件')
+    const file=await download
+    const backup='.playwright/events/restore.json'
+    await file.saveAs(backup)
+    await wall.close()
+    await admin('events/'+id+'/revoke',{})
+    const next=await admin('events/'+id+'/pair',{})
+    const replacement=await make()
+    await replacement.goto(origin+'/screen')
+    await replacement.locator('[name=code]').fill(next.code)
+    await press(replacement,'连接大屏')
+    await replacement.locator('input[type=file]').setInputFiles(backup)
+    await expect(replacement.locator('#primaryCta')).toBeVisible({timeout:20000})
+    expect(await replacement.evaluate(id=>JSON.parse(localStorage.getItem('___lottery___:'+id)).cardListWinAll.length,id)).toBe(3)
     await page.goto(origin+'/admin')
     await press(page,'新建活动')
     await page.locator('[name=title]').fill('全员活动')
@@ -134,7 +156,7 @@ test('三端联调：建场、配对、签到、名单过滤、开奖、核销�
     expect((await info()).people.length).toBe(4)
     expect(errors).toEqual([])
   }catch(error){
-    for(const tab of [page,wall,mobile,worker]){
+    for(const tab of [page,wall,mobile,worker].filter(tab=>!tab.isClosed())){
       console.log(tab.url().split('#')[0],(await tab.locator('body').innerText()).slice(0,350))
     }
     throw error
