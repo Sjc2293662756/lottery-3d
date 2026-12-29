@@ -10,6 +10,7 @@ import {
 } from '../core/config-store'
 import type { PrizeConfig, UserLotteryConfig } from '../core/config-store'
 import { toast, appConfirm } from './feedback'
+import { meetingPage, route } from '../../../meeting/api'
 import { compressImageToDataUrl } from '../core/image-utils'
 import { collectConfigImageRefs, persistConfigImages, inlineConfigImages } from '../core/config-images'
 import { isImageRef } from '../core/image-store'
@@ -51,6 +52,7 @@ import './lottery-config-panel.scss'
 interface Props {
   onClose: () => void
   controlConnected?: boolean
+  meeting?: { title: string; rosterText: string; count: number }
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -62,7 +64,10 @@ function readFileAsDataUrl(file: File): Promise<string> {
   })
 }
 
-export default function LotteryConfigPanel({ onClose, controlConnected = false }: Props) {
+export default function LotteryConfigPanel({ onClose, controlConnected = false, meeting }: Props) {
+  const linked = meetingPage === 'draw'
+  const adminUrl = import.meta.env.DEV && ['localhost', '127.0.0.1'].includes(location.hostname)
+    ? 'http://127.0.0.1:18183/?meet=admin' : route('admin')
   const controlConnectedRef = useRef(controlConnected)
   useEffect(() => { controlConnectedRef.current = controlConnected }, [controlConnected])
   const [folderImportPkg, setFolderImportPkg] = useState<ParsedFolderPackage | null>(null)
@@ -72,12 +77,16 @@ export default function LotteryConfigPanel({ onClose, controlConnected = false }
   const [factoryStatus, setFactoryStatus] = useState<'pending' | string[] | null>(null)
   const [writingMedia, setWritingMedia] = useState(false)
   // 初始值取当前生效的配置（用户配置或内置默认）
-  const [title, setTitle] = useState(lotteryConfig.headerTitle)
-  const [prizes, setPrizes] = useState<PrizeConfig[]>(() =>
-    lotteryConfig.prizeList.map(p => ({ name: p.name, count: p.count, everyTimeGet: p.everyTimeGet, img: p.img || undefined, presentation: p.presentation ?? 'standard' }))
-  )
+  const [title, setTitle] = useState(meeting?.title ?? lotteryConfig.headerTitle)
+  const [prizes, setPrizes] = useState<PrizeConfig[]>(() => {
+    if (meeting && !loadUserConfig() && lotteryConfig.prizeList.reduce((n, p) => n + p.count, 0) > meeting.count) {
+      return [{ name: '幸运奖', count: 1, everyTimeGet: 1 }]
+    }
+    return lotteryConfig.prizeList.map(p => ({ name: p.name, count: p.count, everyTimeGet: p.everyTimeGet, img: p.img || undefined, presentation: p.presentation ?? 'standard' }))
+  })
   // 名单文本优先取用户配置原文（保留「名字,头像」行），默认配置则只有名字
   const [rosterText, setRosterText] = useState(() => {
+    if (meeting) return meeting.rosterText
     const userConfig = loadUserConfig()
     return userConfig
       ? rosterEntriesToText(userConfig.roster)
@@ -156,6 +165,10 @@ export default function LotteryConfigPanel({ onClose, controlConnected = false }
 
   async function handleSave() {
     if (saving) return
+    if (meeting && (rosterText !== meeting.rosterText || title !== meeting.title)) {
+      toast('联机抽奖需使用锁定的名单和活动名称，请刷新后重新配置奖项')
+      return
+    }
     const cfg = buildConfig()
     if (!cfg) return
     setSaving(true)
@@ -458,7 +471,11 @@ export default function LotteryConfigPanel({ onClose, controlConnected = false }
 
         <div className="config-layout">
           <div className="config-main">
-            <section className="folder-import-card-section">
+            {meeting && <section>
+              <h3>微信签到 · 已载入 {meeting.count} 人</h3>
+              <p className="field-hint">按签到顺序加入，姓名后显示幸运号。请调整奖项数量后保存，奖品总数不能超过签到人数。原名单会在确认保存后替换。</p>
+            </section>}
+            {!linked && <section className="folder-import-card-section">
               <h3>活动文件夹批量导入</h3>
               <p className="field-hint">
                 准备一个本地文件夹，<strong>放什么就覆盖什么，没放的保持现状</strong>。支持 <code>event.json</code>、<code>prizes.csv/.xlsx</code>、<code>roster.csv/.xlsx/.txt</code>、<code>prizes/</code>、<code>avatars/</code> 与 <code>bgm.*</code>，导入前会列出完整变更预览。
@@ -502,11 +519,11 @@ export default function LotteryConfigPanel({ onClose, controlConnected = false }
                   <input ref={folderInputRef} type="file" multiple hidden onChange={handleFolderInput} />
                 </div>
               </div>
-            </section>
+            </section>}
 
             <section>
               <h3>活动标题</h3>
-              <input className="title-input" value={title} onChange={e => setTitle(e.target.value)} />
+              <input className="title-input" readOnly={linked} value={title} onChange={e => setTitle(e.target.value)} />
             </section>
 
             <section>
@@ -658,6 +675,7 @@ export default function LotteryConfigPanel({ onClose, controlConnected = false }
               <h3>
                 抽奖名单（{rosterNames.length} 人{dupCount > 0 ? `，含重名 ${dupCount} 处，会自动区分` : ''}）
               </h3>
+              {linked ? <p className="field-hint">微信签到名单已锁定，姓名后为幸运号。</p> : <>
               <p className="field-hint">
                 每行一个人：「名字」或「名字,头像链接」（http(s) 或 data:image 链接才识别为头像，没有头像时按名字自动生成）。
                 可直接从 Excel 整列复制后粘贴（第二列不是链接时只取名字）。文件导入支持 .txt / .csv / .xlsx（自动识别 UTF-8、UTF-16 或 GBK 编码）。
@@ -666,6 +684,7 @@ export default function LotteryConfigPanel({ onClose, controlConnected = false }
                 要带工号、部门：首行写表头，如「姓名,工号,部门」（也认 名字、编号、头像，英文 name、employee_id、department、avatar），列顺序随意，头像列放最后。
                 工号用来区分同名的人，修改工号会重置进度；部门只用于展示和导出。支持带双引号的 CSV 单元格（如含逗号的部门名）。
               </p>
+              </>}
               {dupCount > 0 && (
                 <p className="field-hint roster-duplicate-hint">
                   {rosterWithIdentity
@@ -686,13 +705,16 @@ export default function LotteryConfigPanel({ onClose, controlConnected = false }
               )}
               <textarea
                 value={rosterText}
+                readOnly={linked}
                 onChange={e => setRosterText(e.target.value)}
                 placeholder={'张三\n李四\n王五'}
               />
-              <div>
-                <button type="button" onClick={() => rosterFileRef.current?.click()}>从文件导入名单（.txt / .csv / .xlsx）</button>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                {!linked && <button type="button" onClick={() => rosterFileRef.current?.click()}>从文件导入名单（.txt / .csv / .xlsx）</button>}
+                {(!import.meta.env.PROD || location.pathname === '/') && <button type="button" onClick={() => window.open(adminUrl, '_blank', 'noopener,noreferrer')}>微信签到管理 ↗</button>}
                 <input ref={rosterFileRef} type="file" accept=".txt,.csv,.xlsx" hidden onChange={handleRosterFile} />
               </div>
+              {!linked && <p className="field-hint">微信签到需单独启动联机服务。文件导入可离线使用。</p>}
             </section>
             <section className="factory-reset" aria-label="危险操作">
               <div>
@@ -723,7 +745,7 @@ export default function LotteryConfigPanel({ onClose, controlConnected = false }
           <div className="panel-action-row">
             <button type="button" className="primary" disabled={saving} onClick={handleSave}>{saving ? '保存中…' : '保存并应用'}</button>
             <button type="button" disabled={writingMedia} onClick={handleExportConfig}>导出配置 JSON</button>
-            <button type="button" onClick={() => configFileRef.current?.click()}>导入配置 JSON</button>
+            {!linked && <button type="button" onClick={() => configFileRef.current?.click()}>导入配置 JSON</button>}
             <input ref={configFileRef} type="file" accept=".json" hidden onChange={handleConfigFile} />
             <button type="button" onClick={() => exportWinnersCsv(lotteryConfig.prizeList, lotteryConfig.cardList)}>导出中奖名单 CSV</button>
             {rejectedProgress && <button type="button" onClick={() => exportRejectedProgress(rejectedProgress)}>导出未恢复的旧进度</button>}

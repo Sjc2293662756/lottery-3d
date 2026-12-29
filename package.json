@@ -11,6 +11,7 @@
     "dev": "vite",
     "meeting": "node server/meeting.mjs",
     "test:meeting": "node --test server/meeting.check.mjs",
+    "e2e:meeting": "node --test server/meeting.browser.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
