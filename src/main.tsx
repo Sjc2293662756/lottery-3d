@@ -6,12 +6,18 @@ import { initTheme } from './views/lottery/core/lottery-theme'
 import { initStageAppearance } from './views/lottery/core/stage-appearance'
 import { initPwaUpdate } from './views/lottery/core/pwa-update'
 import { hydrateLotteryImages } from './views/lottery/core/config-images'
+import { getRehearsalPreview } from './views/lottery/core/rehearsal'
 import './views/lottery/core/lottery-theme.scss'
 import './app.scss'
 
 // 首帧渲染前恢复持久化的主题与舞台外观，避免首屏闪烁
 initTheme()
 initStageAppearance()
+if (getRehearsalPreview()) {
+  const { preview } = await import('./events/preview')
+  const { applyEventAppearance } = await import('./events/event-appearance')
+  if (preview) applyEventAppearance(preview.appearance, preview.prizes)
+}
 
 // PWA：注册 service worker（断网可开），发现新版只提示、不自动刷新
 void initPwaUpdate()

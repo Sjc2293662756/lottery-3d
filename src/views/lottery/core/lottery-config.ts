@@ -8,7 +8,7 @@ import { bus } from './event-bus';
 import { resolveStyle, DEFAULT_AVATAR_STYLE } from './avatar-styles';
 import type { PrizeConfig } from './config-store';
 import type { Card, Prize, DrawLogEntry } from './lottery-types';
-import { isRehearsal } from './rehearsal';
+import { getRehearsalPreview, isRehearsal } from './rehearsal';
 import { removeStoredItem } from './storage-remove';
 
 export const DEFAULT_HEADER_TITLE = '幸运大抽奖';
@@ -48,8 +48,9 @@ export interface LotteryConfig {
 
 // 优先使用用户配置，否则用内置默认
 const userConfig = loadUserConfig();
-const headerTitle = userConfig?.headerTitle ?? DEFAULT_HEADER_TITLE;
-const prizeConfigs = userConfig?.prizes ?? DEFAULT_PRIZES;
+const preview = getRehearsalPreview();
+const headerTitle = preview?.title ?? userConfig?.headerTitle ?? DEFAULT_HEADER_TITLE;
+const prizeConfigs = preview?.prizes ?? userConfig?.prizes ?? DEFAULT_PRIZES;
 const people = userConfig ? normalizeRoster(userConfig.roster) : defaultPeople;
 const avatarStyle = userConfig?.avatarStyle ?? DEFAULT_AVATAR_STYLE;
 const autoDowngrade = userConfig?.avatarAutoDowngrade ?? false;

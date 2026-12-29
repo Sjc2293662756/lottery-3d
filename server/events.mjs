@@ -109,6 +109,13 @@ export function createEvents({pool, directory=folder, origin, signingKey}) {
   function isDevice(req,e) {
     return e.device && hash(cookie(req,deviceKey(e.id)))===e.device
   }
+  // 后台独立彩排只读已发布的奖项和外观，不需要绑定正式设备，不返回人员及进度。
+  api.get('/screen/:id/preview',async(req,res)=>{
+    const e=await db.one('SELECT * FROM events WHERE id=?',req.params.id)
+    check(e && e.prizes.length,'活动不存在或未设置奖项',404)
+    if(!isDevice(req,e)) only(await roleFor(db,await actor(req),e.id),'host')
+    res.json({title:e.title,prizes:e.prizes,appearance:e.appearance})
+  })
   api.post('/pair',async(req,res)=>{
     const code=text(req.body.code,16,true).toUpperCase()
     const key=token(24)
