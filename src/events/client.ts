@@ -1,4 +1,5 @@
 import { request,requestId,type RequestOptions } from '../meeting/api'
+import type { StageAppearance } from '../views/lottery/core/stage-appearance'
 import { decodeTextFile, escapeCsvCell, parseRosterFileText, parseRosterTable, type RosterEntry } from '../views/lottery/core/config-store'
 
 export const api=<T,>(path:string,body?:object,options?:RequestOptions)=>request<T>('v1/'+path,body,options)
@@ -8,7 +9,8 @@ export const roleNames:Record<string,string>={owner:'活动负责人',operator:'
 export const localTime=(v:string)=>v?new Date(v).toLocaleString('zh-CN',{hour12:false}):'—'
 export const errorOf=(err:unknown)=>err instanceof Error?err.message:'操作失败'
 export type Prize={id?:string;name:string;count:number;everyTimeGet:number;presentation:string;img?:string|null}
-export type Activity={id:string;code:string;title:string;status:string;mode:string;version:number;rosterVersion:number;styleVersion:number;lastSeen:string;paired:boolean;paused:boolean;pending:boolean;correcting:boolean;revision:number;prizes:Prize[];appearance:{theme:string;music:string;sceneId:string;logo?:string}}
+export type Look = Partial<StageAppearance> & { theme:string; music:string; logo?:string }
+export type Activity={id:string;code:string;title:string;status:string;mode:string;version:number;rosterVersion:number;styleVersion:number;lastSeen:string;paired:boolean;paused:boolean;pending:boolean;correcting:boolean;revision:number;prizes:Prize[];appearance:Look}
 export type Person={id:string;num:number;name:string;employeeId?:string;department?:string;eligible:number;reason?:string;approved:number;created:string;wish:string}
 export type Award={id:string;pid:string;name:string;num:number;state:string;prize:string;redeemed:string;worker:string;drawIndex:number}
 export type Dashboard={event:Activity;people:Person[];awards:Award[];role:string;accounts:{username:string;permission:string;enabled:number}[];logs:{action:string;actor:string;detail:string;time:string}[]}

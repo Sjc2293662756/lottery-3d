@@ -4,9 +4,7 @@ import type { FormEvent,ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Activity as Pulse, ArrowLeft, ArrowRight, CalendarDays, ChartNoAxesCombined, CircleCheck, ClipboardList, Copy, ExternalLink, Gift, LayoutDashboard, LogOut, MonitorPlay, Plus, QrCode, Settings, ShieldCheck, Sparkles, Ticket, Trash2, Trophy, Upload, Users, X } from 'lucide-react'
 import { ConnectionError,media,numberOf,RequestError,requestId } from '../meeting/api'
-import { SCENES } from '../views/lottery/stage/catalog'
-import { THEMES } from '../views/lottery/core/lottery-theme'
-import { MUSIC_PRESETS } from '../views/lottery/core/music-presets'
+import Appearance from './Appearance'
 import { api,changeFor,statusNames,awardNames,roleNames,localTime,errorOf,parseFile,download,compress } from './client'
 import type { Activity, Award, Dashboard,Listing, Person,Prize } from './client'
 import './admin.scss'
@@ -235,7 +233,7 @@ function DashboardApp(){
               <button disabled={!p.eligible||e.status==='archived'} onClick={()=>void run(()=>change('approve',{pid:p.id,approved:!p.approved}))}>{p.approved?'撤下':'允许上墙'}</button></div>)}</section>
             <Invitation e={e}/></div>}
           {active==='prizes' && <Prizes key={e.version} e={e} submit={b=>void run(()=>change('configure',b))} error={setFailure}/>}
-          {active==='screen' && <div className="columns"><section className="box"><h2>正式展示设备</h2>
+          {active==='screen' && <div className="screen-settings"><section className="box device-settings"><h2>正式展示设备</h2>
             <p>{network?'待同步后确认设备状态':e.paired?(online(e)?'设备在线':'已配对，等待设备心跳'):'在投影电脑打开大屏，输入一次性配对码。配对码有效期 5 分钟。'}</p>
             <div className="actions"><External href={'/screen/'+(e.paired?e.id:'')}>打开大屏</External>
               {!e.paired && <button className="primary" onClick={()=>void run(async()=>setPair((await change<{code:string}>('pair')).code),'')}>生成配对码</button>}
@@ -243,7 +241,7 @@ function DashboardApp(){
             {pair && !e.paired && <strong className="paircode">{pair}</strong>}
             <p>已绑定的抽奖进度换机前必须备份。请勿在抽奖中途直接关闭原展示窗。</p>
             <div className="actions"><External href="/screen/demo">模拟签到</External><External href={'/screen/'+e.id+'?mode=rehearsal'}>独立彩排</External></div>
-            </section><Appearance key={e.styleVersion} e={e} canEdit={owner} submit={b=>void run(()=>change('appearance',b))} error={setFailure}/></div>}
+            </section><Appearance key={e.styleVersion} e={e} canEdit={owner} busy={busy} submit={b=>void run(()=>change('appearance',b),'已发布，大屏将在待机或揭晓后自动更新')} error={setFailure}/></div>}
           {active==='awards' && <>
             <section className="box"><div className="row"><h2>奖品核销</h2>
               {owner && <div className="actions"><button onClick={()=>void run(()=>change('pause',{paused:!e.paused}))}>{e.paused?'恢复发奖':'暂停发奖'}</button><button onClick={()=>exportRows(true)}>导出中奖 CSV</button></div>}</div>
@@ -361,16 +359,6 @@ function Prizes({e,submit,error}:Editor){
     </div>)}
     <div className="actions"><button type="button" onClick={()=>set([...prizes,{name:'新奖项',count:1,everyTimeGet:1,presentation:'standard'}])}><Plus/>新增奖项</button>
       <button className="primary">保存奖项</button></div></fieldset></form>{!draft(e) && <p>奖项已随名单锁定。</p>}</section>
-}
-function Appearance({e,submit,error,canEdit}:Editor & {canEdit:boolean}){
-  const [logo,setLogo]=useState(e.appearance.logo)
-  return <section className="box"><h2>舞台外观</h2><form onSubmit={ev=>submit({...form(ev),logo})}>
-    <fieldset disabled={!canEdit||e.status==='archived'}>{([['抽奖场景','sceneId',SCENES],['主题配色','theme',THEMES],['内置配乐','music',MUSIC_PRESETS]] as const).map(([name,key,items])=><label key={key}>{name}<select name={key} defaultValue={e.appearance[key]}>{items.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>)}
-    <label>签到墙标识<input type="file" accept="image/*" onChange={ev=>{
-      const file=ev.target.files?.[0];if(file)void compress(file).then(setLogo).catch(err=>error(errorOf(err)))
-    }}/></label>
-    {logo && <div className="actions"><img height="44" src={logo.startsWith('data:')?logo:media(e.id,logo)} alt="签到墙标识"/><button type="button" onClick={()=>setLogo('')}>移除</button></div>}
-    <button className="primary">发布外观</button></fieldset></form></section>
 }
 function Manual({id,run}:{id:string;run:(fn:()=>Promise<unknown>,msg?:string)=>void}){
   return <form onSubmit={ev=>{
