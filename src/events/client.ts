@@ -9,7 +9,7 @@ export const roleNames:Record<string,string>={owner:'活动负责人',operator:'
 export const localTime=(v:string)=>v?new Date(v).toLocaleString('zh-CN',{hour12:false}):'—'
 export const errorOf=(err:unknown)=>err instanceof Error?err.message:'操作失败'
 export type Prize={id?:string;name:string;count:number;everyTimeGet:number;presentation:string;img?:string|null}
-export type Look = Partial<StageAppearance> & { theme:string; music:string; logo?:string }
+export type Look = Partial<StageAppearance> & { theme:string; music:string; logo?:string;library?:{key:string;type:string;size:number;name:string}[];background?:string;video?:string;warmup?:string;soundtrack?:string;finale?:string;closingText?:string;logoWall?:boolean }
 export type Activity={claimUntil?:string;parentId?:string;id:string;code:string;title:string;status:string;mode:string;version:number;rosterVersion:number;styleVersion:number;lastSeen:string;paired:boolean;paused:boolean;pending:boolean;correcting:boolean;revision:number;prizes:Prize[];appearance:Look}
 export type Person={id:string;num:number;name:string;employeeId?:string;department?:string;eligible:number;reason?:string;approved:number;created:string;wish:string}
 export type Award={department?:string;prizeId?:string;reviewerRequest?:string;reviewReason?:string;decision?:string;id:string;pid:string;name:string;num:number;state:string;prize:string;redeemed:string;worker:string;drawIndex:number}
@@ -38,11 +38,11 @@ export function download(name:string, rows:(string|number|undefined|null)[][]){
   link.click()
   setTimeout(()=>URL.revokeObjectURL(link.href),1500)
 }
-export async function compress(file:File){
+export async function compress(file:File,max=520){
   if(file.size>10*1024*1024) throw new Error('图片超过 10 MB')
   const bitmap=await createImageBitmap(file)
   const canvas=document.createElement('canvas')
-  const k=Math.min(1,520/Math.max(bitmap.width,bitmap.height))
+  const k=Math.min(1,max/Math.max(bitmap.width,bitmap.height))
   canvas.width=Math.round(bitmap.width*k)
   canvas.height=Math.round(bitmap.height*k)
   const ctx=canvas.getContext('2d')!

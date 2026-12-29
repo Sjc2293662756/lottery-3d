@@ -9,6 +9,9 @@ import { bus } from '../views/lottery/core/event-bus'
 import { toast } from '../views/lottery/components/feedback'
 import { createKeyValueStore } from '../views/lottery/core/idb-kv'
 import { createVerificationPackage } from '../views/lottery/core/lottery-fairness'
+import { stopMusic } from '../views/lottery/core/lottery-music'
+import { media } from '../meeting/api'
+import type { Look } from './client'
 import './control.scss'
 
 const backups=createKeyValueStore(scoped('event-round-backups'),'rounds')
@@ -32,7 +35,13 @@ export function useRoundBackup(){
   },[])
 }
 
-export default function RemoteStage(){
+export default function RemoteStage({look}:{look:Look}){
+  const [style,setStyle]=useState(look)
+  useEffect(()=>{
+    const update=(event:Event)=>setStyle((event as CustomEvent<Look>).detail)
+    window.addEventListener('event-appearance',update)
+    return ()=>window.removeEventListener('event-appearance',update)
+  },[])
   const [overlay,setOverlay]=useState('')
   const [step,setStep]=useState(0)
   useEffect(()=>{
@@ -71,6 +80,7 @@ export default function RemoteStage(){
         return true
       }
       if(['gift','ranking','closing','countdown'].includes(action)){
+        if(action==='closing')stopMusic()
         stopShowcase({finish:true});show(action);return true
       }
       if(visible)return false
@@ -95,7 +105,10 @@ export default function RemoteStage(){
   const offset=(step%Math.max(1,Math.ceil(winners.length/9)))*9
   return <section className="show-overlay" role="dialog" aria-modal="true" aria-label="舞台展示">
     <p>{lottery.headerTitle}</p>
-    {overlay==='countdown'?<h2>{Math.max(1,3-step)}</h2>:overlay==='closing'?<h2>感谢参与，明年再见</h2>:
+    {overlay==='countdown'?<h2>{Math.max(1,3-step)}</h2>:overlay==='closing'?<>
+      <h2>{style.closingText||'感谢参与，明年再见'}</h2>
+      {style.finale && <audio controls autoPlay src={media(screenId!,style.finale)}/>}
+    </>:
       overlay==='gift'?<>{prize?.img && <img src={prize.img} alt="奖品"/>}<h2>{prize?.name}</h2><p>共 {prize?.count} 份</p></>:
       <><h2>幸运榜</h2><div className="roll">{winners.slice(offset,offset+9).map(w=><strong key={w.name}>{w.name}<small>{w.prize}</small></strong>)}</div>{!winners.length&&<p>敬请期待</p>}</>}
     <button onClick={()=>window.dispatchEvent(new Event('dismiss-show'))}>关闭展示</button>

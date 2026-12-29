@@ -79,7 +79,7 @@ function useWall() {
   return { state, error, login }
 }
 
-function Sky({ people }: { people: Guest[] }) {
+function Sky({ people,logo }: { people: Guest[];logo?:string }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const globe = useRef<ReturnType<typeof mountGlobe> | null>(null)
   const [featured, setFeatured] = useState<Guest[]>([])
@@ -96,6 +96,7 @@ function Sky({ people }: { people: Guest[] }) {
     return () => {off?.();instance.destroy()}
   }, [])
   useEffect(() => globe.current?.update(people), [people])
+  useEffect(() => globe.current?.logo(logo),[logo])
   const names = featured.map(p => p.name).join('、')
   return <div className="sky">
     <canvas ref={canvas} aria-label={'签到头像球，共 ' + people.length + ' 人'} data-count={people.length} />
@@ -119,6 +120,7 @@ function Ribbons() {
 
 function Show({ state, error }: { state: WallState; error: string }) {
   const { event, people, count, wishes } = state
+  const look=event.appearance
   const canvasPeople = demo && people.length >= 60 ? 'burst' : event.version || 'live'
   const closed = ['finished','archived'].includes(event.status || '')
   const hideCode = demo || event.mode === 'import' || event.status==='draft' || closed
@@ -128,13 +130,16 @@ function Show({ state, error }: { state: WallState; error: string }) {
     return () => clearTimeout(timer)
   }, [event.locked, event.id, error, closed])
   return <main className={'wall' + (event.locked ? ' closing' : '')}>
+    {look?.background && <img className="wall-media" src={media(event.id,look.background)} alt=""/>}
+    {look?.video && <video className="wall-media" autoPlay muted playsInline loop src={media(event.id,look.video)}/>}
+    {look?.warmup && <audio className="warmup" controls loop src={media(event.id,look.warmup)}/>}
     <Ribbons />
     <div className="stage">
       <header>
         <div className="wall-caption">{event.appearance?.logo && <img height="36" src={media(event.id,event.appearance.logo)} alt="" />}{demo ? '入场演示 · 模拟数据' : '嘉 宾 签 到'}</div>
         <h1 style={{ fontSize: event.title.length > 12 ? 'clamp(20px, 3vw, 48px)' : undefined }}>{event.title}</h1>
       </header>
-      <Sky key={canvasPeople} people={people} />
+      <Sky key={canvasPeople} people={people} logo={look?.logoWall && look.logo ? media(event.id,look.logo) : undefined}/>
     </div>
     <aside>
       <div className="tally"><strong>{count}</strong><span>位嘉宾已签到</span></div>

@@ -10,6 +10,8 @@ import { makeConfigApplication } from '../views/lottery/core/config-apply'
 import { planProgressRestore } from '../views/lottery/core/progress-restore'
 import { loadUserConfig, type PrizeConfig } from '../views/lottery/core/config-store'
 import { applyEventAppearance } from './event-appearance'
+import { clearMusic,putMusic } from '../views/lottery/core/lottery-music-store'
+import { refreshMusicSource } from '../views/lottery/core/lottery-music'
 import type { Look } from './client'
 import status from '../views/lottery/core/lottery-status'
 import { media, displayName, request, RequestError } from '../meeting/api'
@@ -26,6 +28,18 @@ const revealed=scoped('eventRevealed')
 const post=<T,>(op:string,data={})=>request<T>('v1/screen/'+screenId+'/'+op,data)
 const saved=()=>JSON.parse(localStorage.getItem(progressKey)||'null')
 const explain=(e:unknown)=>e instanceof Error?e.message:'服务连接失败'
+
+async function loadSoundtrack(look:Look){
+  const key=scoped('event-soundtrack')
+  const previous=localStorage.getItem(key)
+  if(!look.soundtrack && !previous)return
+  if(look.soundtrack===previous)return
+  const url=await asset(look.soundtrack)
+  if(url)await putMusic(url)
+  else await clearMusic()
+  localStorage.setItem(key,look.soundtrack||'')
+  await refreshMusicSource()
+}
 
 async function asset(id?:string) {
   if(!id) return undefined
@@ -77,6 +91,7 @@ async function prepare(active:()=>boolean) {
   if(!offline) await post('bind',{runId:run.id,epoch:run.epoch,binding:run.binding,revision:record.revision})
   if(!active())return
   applyEventAppearance(run.appearance, prizes)
+  if(!offline)await loadSoundtrack(run.appearance).catch(()=>toast('自定义音乐未载入，保留原音源'))
   localStorage.setItem(cacheKey,JSON.stringify(run))
   return run
 }
@@ -124,7 +139,9 @@ function connect(run:Run) {
       if(status.isWait()){
         if(JSON.stringify(run.appearance)!==JSON.stringify(state.appearance)){
           applyEventAppearance(state.appearance,run.snapshot.prizes)
+          void loadSoundtrack(state.appearance).catch(()=>toast('自定义音乐未载入，保留原音源'))
           run.appearance=state.appearance
+          window.dispatchEvent(new CustomEvent('event-appearance',{detail:state.appearance}))
           // 即使没有新中奖也要更新离线副本，断网刷新不能回到旧场景。
           try { localStorage.setItem(cacheKey, JSON.stringify(run)) }
           catch { toast('场景已切换，但未能缓存，请检查本机存储空间') }
@@ -195,7 +212,7 @@ export default function EventStage(){
     return ()=>{alive=false}
   },[])
   useEffect(()=>{if(run)return connect(run)},[run])
-  if(run)return <><Lottery/><RemoteStage/></>
+  if(run)return <><Lottery/><RemoteStage look={run.appearance}/></>
   async function recover(file:File){
     try{
       const record=await post<Run>('snapshot')

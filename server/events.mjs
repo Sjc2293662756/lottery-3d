@@ -2,6 +2,7 @@ import { setTicket, issueCode, recover, recoveryLink, bonus, review } from './op
 import { signupHandler } from './signups.mjs'
 import { backupService } from './backup.mjs'
 import { controlRoom } from './control.mjs'
+import { material } from './materials.mjs'
 import express from 'express'
 import { remapScenes, validateAppearance } from './appearance.mjs'
 import { rateLimit } from 'express-rate-limit'
@@ -150,8 +151,9 @@ export function createEvents({pool, directory=folder, origin, signingKey, now=Da
     const key=req.params.key
     check(e && /^[a-f0-9]{64}$/.test(key),'素材不存在',404)
     if(!isDevice(req,e)) await roleFor(db,await actor(req),e.id)
-    check(e.prizes.some(p=>p.img===key) || e.appearance.logo===key || await db.one('SELECT id FROM participants WHERE event_id=? AND avatar=?',e.id,key),'没有本场素材',404)
-    res.type('jpeg').sendFile(join(directory,'media',key))
+    const item=e.appearance.library?.find(m=>m.key===key)
+    check(item || e.prizes.some(p=>p.img===key) || e.appearance.logo===key || await db.one('SELECT id FROM participants WHERE event_id=? AND avatar=?',e.id,key),'没有本场素材',404)
+    res.type(item?.type || 'jpeg').sendFile(key,{root:join(directory,'media')})
   })
   api.post('/screen/:id/:op',async(req,res)=>{
     const b=req.body
@@ -302,6 +304,10 @@ export function createEvents({pool, directory=folder, origin, signingKey, now=Da
       let detail=''
       if(op==='recover'){
         return recoveryLink(tx,e,b,username)
+      } else if(op==='material'){
+        check(b.styleVersion===e.style_version,'素材已变化，请刷新',409)
+        await material(tx,e,b,directory)
+        detail=b.remove?'从活动素材库移除':b.name
       } else if(op==='rotate'){
         check(e.mode==='scan' && e.status==='open' && b.version===e.version,'只能更换正在开放的签到码',409)
         await tx.run('INSERT INTO old_links VALUES(?,?)',e.code,id)

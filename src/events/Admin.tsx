@@ -6,6 +6,7 @@ import { Activity as Pulse, ArrowLeft, ArrowRight, CalendarDays, ChartNoAxesComb
 import { ConnectionError,media,numberOf,RequestError,requestId } from '../meeting/api'
 import {AwardReport,Backup,ExtraDraw,Password,TicketRecovery} from './Operations'
 import Control from './Control'
+import {Materials} from './Materials'
 import Appearance from './Appearance'
 import { api,changeFor,statusNames,awardNames,roleNames,localTime,errorOf,parseFile,download,compress } from './client'
 import type { Activity, Award, Dashboard,Listing, Person,Prize } from './client'
@@ -14,9 +15,9 @@ import './admin.scss'
 const [, ,eventId,section='overview']=location.pathname.split('/')
 const tabs=[
   ['overview','工作台',LayoutDashboard],['people','人员管理',Users],['checkin','签到管理',QrCode],['prizes','奖项配置',Gift],
-  ['screen','展示大屏',MonitorPlay],['awards','中奖与核销',Trophy],['audit','操作记录',ClipboardList],['settings','系统管理',Settings],
+  ['screen','展示大屏',MonitorPlay],['materials','活动素材',Sparkles],['awards','中奖与核销',Trophy],['audit','操作记录',ClipboardList],['settings','系统管理',Settings],
 ] as const
-const names:Record<string,string>={open:'开放活动',configure:'修改奖项',appearance:'发布外观',pair:'生成配对码',revoke:'撤销设备',pause:'发奖设置',approve:'祝福审核',participant:'更新人员',import:'批量导入',lock:'锁定名单',role:'账号权限',finish:'结束抽奖',archive:'归档',export:'导出数据'}
+const names:Record<string,string>={material:'素材管理',bonus:'临时加奖',review:'核销复核',rotate:'更换签到码',open:'开放活动',configure:'修改奖项',appearance:'发布外观',pair:'生成配对码',revoke:'撤销设备',pause:'发奖设置',approve:'祝福审核',participant:'更新人员',import:'批量导入',lock:'锁定名单',role:'账号权限',finish:'结束抽奖',archive:'归档',export:'导出数据'}
 const label=(e:Activity)=>e.mode==='scan'?'微信签到':'导入名单'
 const draft=(e:Activity)=>['draft','open'].includes(e.status)
 const online=(e:Activity)=>e.paired && e.lastSeen && Date.now()-new Date(e.lastSeen).getTime()<30000
@@ -252,6 +253,7 @@ function DashboardApp(){
               <button disabled={!p.eligible||e.status==='archived'} onClick={()=>void run(()=>change('approve',{pid:p.id,approved:!p.approved}))}>{p.approved?'撤下':'允许上墙'}</button></div>)}</section>
             <Invitation e={e}/></div>}
           {active==='prizes' && <Prizes key={e.version} e={e} submit={b=>void run(()=>change('configure',b))} error={setFailure}/>}
+          {active==='materials' && <Materials e={e} change={change} run={run}/>}
           {active==='screen' && <div className="screen-settings"><section className="box device-settings"><h2>正式展示设备</h2>
             <p>{network?'待同步后确认设备状态':e.paired?(online(e)?'设备在线':'已配对，等待设备心跳'):'在投影电脑打开大屏，输入一次性配对码。配对码有效期 5 分钟。'}</p>
             <div className="actions"><External href={'/screen/'+(e.paired?e.id:'')}>打开大屏</External>

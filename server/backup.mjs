@@ -37,6 +37,7 @@ export async function backup(pool,directory,signingKey) {
           if(table==='events'){
             Object.assign(row,{device:null,pair_digest:null,pair_until:null,last_seen:null})
             if(row.appearance.logo)media.add(row.appearance.logo)
+            for(const item of row.appearance.library||[])media.add(item.key)
             for(const p of row.prizes)if(p.img)media.add(p.img)
           }
           if(table==='participants' && row.avatar)media.add(row.avatar)

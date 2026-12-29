@@ -3,7 +3,7 @@ export interface Activity {
   status?: string
   mode?: string
   version?: number
-  appearance?: { logo?: string }
+  appearance?: { logo?: string; background?:string; warmup?:string; video?:string; logoWall?:boolean }
   id: string
   title: string
   locked: number

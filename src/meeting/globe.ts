@@ -48,6 +48,7 @@ export function mountGlobe(canvas: HTMLCanvasElement, announce: (people: Guest[]
   resize()
 
   const residents: Portrait[] = []
+  let logo: {x:number;y:number}[]=[]
   const queue: Guest[] = []
   let added = 0
   let first = true
@@ -183,12 +184,18 @@ export function mountGlobe(canvas: HTMLCanvasElement, announce: (people: Guest[]
     }
     const total = residents.length + batch.length
     const rotation = t * .19
+    const logoMix = logo.length && total >= 12 && !batch.length ? smooth((Math.sin(t*.42)-.45)*3) : 0
     const view = residents.concat(batch).map((item, index) => {
       const target = (index + .5) * 2 / total - 1
       item.latitude = mix(item.latitude, target, reduce.matches || !batch.length ? 1 : 1 - Math.exp(-dt * 4))
       const p = project(item.longitude + rotation, item.latitude)
       const size = radius * Math.min(.22, .94 / Math.sqrt(total)) * p.scale *
         (total > 6 ? .76 + .24 * smooth(p.z) : 1)
+      if(logoMix){
+        const point=logo[Math.floor(index*logo.length/total)]
+        return { item,index,x:mix(p.x,point.x,logoMix)*radius,y:mix(p.y,point.y,logoMix)*radius,z:p.z*(1-logoMix),
+          size:mix(size,radius*.85/Math.sqrt(total),logoMix)}
+      }
       return { item, index, x: p.x * radius, y: p.y * radius, z: p.z, size }
     })
     ctx.clearRect(0, 0, width, height)
@@ -199,7 +206,7 @@ export function mountGlobe(canvas: HTMLCanvasElement, announce: (people: Guest[]
     const ordered = view.slice().sort((a, b) => a.z - b.z)
     for (const p of ordered) {
       if (p.index >= residents.length) continue
-      const depth = total < 5 ? .95 : .21 + .79 * smooth(p.z + .55)
+      const depth = total < 5 ? .95 : mix(.21 + .79 * smooth(p.z + .55),1,logoMix)
       face(p.item, p.x, p.y, p.size, depth * (1 - focus * .83), p.z > .55 || total <= 4)
     }
     if (batch.length) {
@@ -228,6 +235,25 @@ export function mountGlobe(canvas: HTMLCanvasElement, announce: (people: Guest[]
   }
   frame = requestAnimationFrame(animate)
   return {
+    logo(url?:string){
+      logo=[]
+      if(!url)return
+      const img=new Image()
+      img.onload=()=>{
+        const sample=document.createElement('canvas')
+        sample.width=sample.height=90
+        const c=sample.getContext('2d')!
+        const scale=86/Math.max(img.width,img.height)
+        c.fillStyle='white'
+        c.fillRect(0,0,90,90)
+        c.drawImage(img,45-img.width*scale/2,45-img.height*scale/2,img.width*scale,img.height*scale)
+        const pixels=c.getImageData(0,0,90,90).data
+        for(let i=0;i<pixels.length;i+=4){
+          if(pixels[i]+pixels[i+1]+pixels[i+2]<675)logo.push({x:(i/4%90-45)/38,y:(Math.floor(i/360)-45)/44})
+        }
+      }
+      img.src=url
+    },
     stats: () => ({people:added,queue:queue.length+batch.length}),
     skip() {
       residents.push(...batch,...queue.map(portrait))

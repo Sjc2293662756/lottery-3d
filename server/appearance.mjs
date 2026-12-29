@@ -53,5 +53,13 @@ export function validateAppearance(input, event, directory) {
     style[key] = input[key]
   }
   if (input.logo !== undefined && input.logo !== previous.logo) style.logo = image(directory, input.logo)
+  for(const slot of ['background','video','warmup','soundtrack','finale']){
+    if(input[slot]===undefined) continue
+    const kind=slot==='background'?'image/jpeg':slot==='video'?'video/mp4':'audio/mpeg'
+    check(input[slot]==='' || previous.library?.some(m=>m.key===input[slot] && m.type===kind),'素材不存在或格式不符')
+    style[slot]=input[slot]
+  }
+  if(input.closingText!==undefined)style.closingText=text(input.closingText,64)
+  if(input.logoWall!==undefined)style.logoWall=input.logoWall===true
   return style
 }

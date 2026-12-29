@@ -47,6 +47,7 @@ export default function Appearance({ e, canEdit, busy, submit, error }: Props) {
     const values = new FormData(ev.currentTarget)
     submit({
       ...Object.fromEntries(values), logo, sceneId: scene, sceneByPrize: overrides,
+      logoWall: values.has('logoWall'),
       focusMode: values.has('focusMode'), idleSway: values.has('idleSway'), autoShowcase: values.has('autoShowcase'),
     })
   }}>
@@ -110,6 +111,17 @@ export default function Appearance({ e, canEdit, busy, submit, error }: Props) {
           </select></label>
           <label className="inline"><input type="checkbox" name="autoShowcase" defaultChecked={look.autoShowcase ?? true}/>待机自动轮播</label>
           <label className="inline"><input type="checkbox" name="idleSway" defaultChecked={look.idleSway ?? true}/>平铺卡片墙轻晃动</label>
+        </details>
+        <details>
+          <summary>签到背景、配乐与结束页</summary>
+          <p>请先在「活动素材」上传本场素材。</p>
+          {([['background','签到背景图','image/jpeg'],['video','暖场短片','video/mp4'],['warmup','签到配乐','audio/mpeg'],['soundtrack','抽奖配乐','audio/mpeg'],['finale','结束配乐','audio/mpeg']] as const).map(([slot,label,type])=>
+            <label key={slot}>{label}<select name={slot} defaultValue={look[slot]||''}>
+              <option value="">{slot==='soundtrack'?'使用内置配乐':'不使用'}</option>
+              {look.library?.filter(m=>m.type===type).map(m=><option key={m.key} value={m.key}>{m.name}</option>)}
+            </select></label>)}
+          <label>结束寄语<input name="closingText" maxLength={64} defaultValue={look.closingText} placeholder="感谢参与，明年再见"/></label>
+          <label className="inline"><input type="checkbox" name="logoWall" defaultChecked={look.logoWall}/>头像球定时组成标识</label>
         </details>
         <label>签到墙标识<input type="file" accept="image/*" onChange={async ev => {
           const file = ev.target.files?.[0]
