@@ -2,6 +2,30 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fixture } from './event-fixture.mjs'
 import { token } from './db.mjs'
+import { DatabaseSync } from 'node:sqlite'
+import { join } from 'node:path'
+import { migrate } from './migrate.mjs'
+
+test('旧库迁移、旧中奖码、重复导入和已领奖保护',async t=>{
+  const {pool,directory,admin,ids}=await fixture(t)
+  const file=join(directory,'old.sqlite')
+  const db=new DatabaseSync(file)
+  const id=token(24)
+  ids.add(id)
+  const stamp=Date.now()
+  const claim=token(24)
+  db.exec('CREATE TABLE event(id,title,locked,revision); CREATE TABLE guest(num,name,employeeId,department,avatar,wish,approved,ticket,prize,claim,redeemed,created)')
+  db.prepare('INSERT INTO event VALUES(?,?,1,2)').run(id,'旧年会')
+  db.prepare('INSERT INTO guest VALUES(3,?,NULL,NULL,NULL,NULL,0,?,?,?,?,?)').run('林晓',token(24),'幸运奖',claim,stamp,stamp)
+  db.close()
+  assert.equal((await migrate(pool,directory,file)).count,1)
+  await admin('events/'+id,null,404)
+  assert.equal((await migrate(pool,directory,file,true)).redeemed,1)
+  assert.match((await migrate(pool,directory,file,true)).result,/未重复/)
+  const item=await admin('claims',{code:claim})
+  assert.equal(item.num,3)
+  assert.equal(item.state,'redeemed')
+})
 
 test('跨活动隔离、并发发号、排除后按冻结映射开奖、核销与更正互斥',async t=>{
   const {admin,client}=await fixture(t)
