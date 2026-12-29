@@ -1,10 +1,10 @@
-import { check } from './domain.mjs'
+import { check, text } from './domain.mjs'
 import { token } from './db.mjs'
 
 // 单进程短时信箱。命令只交给对应活动、设备代次和页面实例，重启后不重放。
 export function controlRoom(api,db,actor,roleFor,isDevice){
   const rooms=new Map()
-  const actions=['start','stop','selectPrize','skipReveal','replayReveal','winnerOverview','winnerNextGroup','winnerPreviousGroup','pause','resume','ranking','gift','closing','dismiss','skipQueue','standby','countdown']
+  const actions=['start','stop','selectPrize','skipReveal','replayReveal','winnerOverview','winnerNextGroup','winnerPreviousGroup','pause','resume','ranking','gift','closing','dismiss','skipQueue','countdown','void']
   function expire(room){
     if(room?.command && room.command.expires<Date.now()){
       room.feedback='指令已超时，请查看大屏状态'
@@ -52,7 +52,13 @@ export function controlRoom(api,db,actor,roleFor,isDevice){
       check(wall ? action==='skipQueue' : action!=='skipQueue','当前阶段不允许该操作',409)
       check(e.status!=='archived' && (e.status!=='finished'||['closing','ranking','dismiss'].includes(action)),'活动已结束',409)
       if(action==='selectPrize')check(room.state.prizes.some(p=>p.id===prizeId),'未找到该奖项')
-      room.command={id:token(),action,prizeId,stamp,expires:Date.now()+4000}
+      const correction={}
+      if(action==='void'){
+        check(!e.pending && room.state.last?.includes(req.body.winner),'请先核对已发布的中奖人',409)
+        correction.winner=req.body.winner
+        correction.reason=text(req.body.reason,120,true)
+      }
+      room.command={id:token(),action,prizeId,stamp,...correction,expires:Date.now()+4000}
       room.feedback=''
       try {await db.audit(id,user.username,'主持指令',action)}catch(err){room.command=null;throw err}
     }

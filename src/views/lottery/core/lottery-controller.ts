@@ -2,7 +2,8 @@ import { currentStage, loadSelectedStage, type RevealResult } from '../stage/dri
 import { WINNER_GROUP_SIZE } from '../stage/groups'
 import type { IdleLayout } from './stage-appearance'
 import lotteryConfig from './lottery-config'
-import { getRandomCard } from './lottery-algorithm'
+import { getRandomCard, voidWinner } from './lottery-algorithm'
+import { setCardPrizeMark } from '../3d/3d-card-element'
 import STATUS from './lottery-status'
 import { toast } from '../components/feedback'
 import { bus } from './event-bus'
@@ -10,7 +11,7 @@ import { ownsShowcaseLayout, stopShowcase } from './lottery-showcase'
 import { ensureSeedCommit } from './lottery-fairness'
 import { startSpinTicks, stopSpinTicks, playBrake, playReveal, resetSoundEngine } from './lottery-sound'
 import { stopMusic } from './lottery-music'
-import { gate } from './scope'
+import { gate, screenId } from './scope'
 import { isCountdownEnabled, playCountdown } from './lottery-countdown'
 import { notifyLotteryChange } from './lottery-store'
 import { getStageAppearance } from './stage-appearance'
@@ -255,6 +256,17 @@ export function dispatchLotteryCommand(command: LotteryCommand): Promise<boolean
   switch (command.action) {
     case 'start': return start()
     case 'stop': return stop()
+    case 'voidLatest': {
+      const reveal=getLastReveal()
+      const winner=reveal?.winners.find(w=>w.name===command.winner)
+      if(!screenId || !reveal || !winner || !command.reason.trim() || STATUS.getPhase()!=='presenting')return Promise.resolve(false)
+      return gate.correct([winner.id],()=>voidWinner(reveal.prizeId,winner.id,false),command.reason).then(async ok=>{
+        if(!ok)return false
+        setCardPrizeMark(winner.id,false)
+        await dispatchLotteryCommand({action:'layout',layout:getStageAppearance().idleLayout})
+        return true
+      })
+    }
     case 'toggleDraw': return isSpinning() ? stop() : start()
     case 'selectPrize': return select(command.prizeId)
     case 'applyScene': {

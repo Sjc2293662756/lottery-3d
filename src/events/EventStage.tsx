@@ -159,9 +159,9 @@ function connect(run:Run) {
       warned=true
     }finally{sending=false}
   }
-  gate.correct=async(ids,apply)=>{
+  gate.correct=async(ids,apply,remoteReason)=>{
     if(!status.isWait() || sending || correcting || gate.blocked){toast(gate.blocked||'正在同步，请稍后再试');return false}
-    const reason=window.prompt('请填写作废或撤销原因')
+    const reason=remoteReason ?? window.prompt('请填写作废或撤销原因')
     if(!reason?.trim()) return false
     correcting=true
     gate.blocked='更正待确认'

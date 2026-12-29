@@ -71,7 +71,12 @@ export default function RemoteStage({look}:{look:Look}){
       if(isActivityStale())return false
       const {action}=cmd
       if(action==='dismiss'){clear();return true}
-      if(action==='stop'||action==='skipReveal')return dispatchLotteryCommand({action})
+      if(action==='stop'){
+        if(status.getPhase()!=='spinning')return false
+        void dispatchLotteryCommand({action})
+        return true
+      }
+      if(action==='skipReveal')return dispatchLotteryCommand({action})
       if(!status.isWait() && !isShowcaseActive())return false
       if(action==='pause'||action==='resume'){
         paused=action==='pause'
@@ -84,6 +89,7 @@ export default function RemoteStage({look}:{look:Look}){
         stopShowcase({finish:true});show(action);return true
       }
       if(visible)return false
+      if(action==='void' && cmd.winner && cmd.reason)return dispatchLotteryCommand({action:'voidLatest',winner:cmd.winner,reason:cmd.reason})
       if(action==='selectPrize' && cmd.prizeId)return dispatchLotteryCommand({action,prizeId:cmd.prizeId})
       if(action==='start'||action==='replayReveal'||action==='winnerOverview'||action==='winnerNextGroup'||action==='winnerPreviousGroup')return dispatchLotteryCommand({action})
       return false

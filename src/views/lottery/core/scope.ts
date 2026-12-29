@@ -7,7 +7,7 @@ export const progressKey = scoped('___lottery___')
 export interface StageGate {
   paused?: boolean
   blocked: string
-  correct: (cardIds: string[], apply: () => boolean) => Promise<boolean>
+  correct: (cardIds: string[], apply: () => boolean, reason?: string) => Promise<boolean>
 }
 export const gate: StageGate = { blocked: '', correct: async (_ids, apply) => apply() }
 

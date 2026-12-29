@@ -26,10 +26,12 @@ export default function Control({id}:{id:string}){
   const prize=state?.prizes?.find(item=>item.id===state.prizeId) || state?.prizes?.at(-1)
   const wait=state && ['idle','presenting'].includes(state.phase)
   const spinning=state?.phase==='spinning'
-  const send=async(action:string,prizeId?:string)=>{
+  const send=async(action:string,prizeId?:string,winner?:string)=>{
     if(!state || busy)return
+    const reason=winner?prompt('作废 '+winner+' 的中奖，归还名额且本人不再参与。请填写原因后确认。'):undefined
+    if(winner&&!reason?.trim())return
     setBusy(true)
-    try{setRoom(await api<Room>(path,{action,prizeId,stamp:state.stamp}))}
+    try{setRoom(await api<Room>(path,{action,prizeId,stamp:state.stamp,winner,reason}))}
     catch(e){setError(errorOf(e))}
     finally{setBusy(false)}
   }
@@ -56,8 +58,10 @@ export default function Control({id}:{id:string}){
           <button disabled={!wait} onClick={()=>send('closing')}>结束画面</button>
         </div>
         {state.overlay && <button onClick={()=>send('dismiss')}>关闭展示</button>}
-        {state.last?.length ? <p>最近中奖　{state.last.join('、')}</p>:null}
-        <small>{room?.pending?'有结果待同步':'请以大屏实际画面为准'} · 作废与撤销请在原展示设备核对操作</small>
+        {state.last?.length ? <details><summary>本轮中奖及补抽</summary>{state.last.map(name=><div className="record" key={name}>{name}
+          <button disabled={!!state.overlay||!!room?.pending||!state.replay} onClick={()=>send('void',undefined,name)}>作废并归还名额</button>
+        </div>)}<p>作废后重新点击开始抽奖即可补抽。超过 30 人请在原设备查看。</p></details>:null}
+        <small>{room?.pending?'有结果待同步':'请以大屏实际画面为准'} · 整轮撤销请在原展示设备核对操作</small>
       </>}
     </fieldset>}
   </main>

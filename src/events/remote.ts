@@ -16,7 +16,7 @@ export interface LiveState {
   replay?:boolean
   last?:string[]
 }
-export interface Command {id:string;action:string;prizeId?:string;stamp:string;expires:number}
+export interface Command {id:string;action:string;prizeId?:string;stamp:string;expires:number;winner?:string;reason?:string}
 
 const instance=requestId()
 export function connectDisplay(id:string, read:()=>LiveState, execute:(cmd:Command)=>Promise<boolean>, finish?:()=>void){

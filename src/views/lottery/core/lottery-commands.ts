@@ -12,6 +12,7 @@ export type LotteryCommand =
   | { action: 'layout'; layout: IdleLayout }
   | { action: 'skipReveal' }
   | { action: 'replayReveal' }
+  | { action: 'voidLatest'; winner: string; reason: string }
   | { action: 'winnerOverview' }
   | { action: 'winnerNextGroup' }
   | { action: 'winnerPreviousGroup' }
