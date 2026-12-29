@@ -6,6 +6,7 @@ import type { Activity, Guest } from './api'
 import { mountGlobe } from './globe'
 import { generateAvatarFor } from '../views/lottery/core/avatar-styles'
 import './wall.scss'
+import { connectDisplay } from '../events/remote'
 
 interface WallState {
   event: Activity
@@ -85,7 +86,14 @@ function Sky({ people }: { people: Guest[] }) {
   useEffect(() => {
     const instance = mountGlobe(canvas.current!, setFeatured)
     globe.current = instance
-    return () => instance.destroy()
+    const off=eventsMode && !demo ? connectDisplay(meetingId,()=>({
+      phase:'wall',stamp:'wall',title:'嘉宾签到',...instance.stats(),remaining:instance.stats().people,winners:0,
+    }),async cmd=>{
+      if(cmd.action!=='skipQueue')return false
+      instance.skip()
+      return true
+    }):undefined
+    return () => {off?.();instance.destroy()}
   }, [])
   useEffect(() => globe.current?.update(people), [people])
   const names = featured.map(p => p.name).join('、')

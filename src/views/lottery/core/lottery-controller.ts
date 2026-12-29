@@ -109,6 +109,7 @@ function prizeForStart() {
 }
 
 async function start(): Promise<boolean> {
+  if (gate.paused) { toast('主持人已暂停开抽');return false }
   if (gate.blocked) { toast(gate.blocked); return false }
   if (!STATUS.isWait() && !ownsShowcaseLayout()) return false
   const prize = prizeForStart()

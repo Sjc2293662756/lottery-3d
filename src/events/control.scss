@@ -1,0 +1,28 @@
+.host-console {
+  max-width:610px;margin:24px auto;padding:clamp(16px,4vw,32px);background:white;border:1px solid #eee;border-radius:20px;
+  header,.host-stats {display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
+  header {color:#755369;font-size:14px}
+  h1 {margin:20px 0 10px}
+  [role=status] {padding:12px 14px;background:#f7f5f8;border-radius:9px;font-size:14px}
+  fieldset {margin-top:22px}
+  .host-stats b {color:#ba3542;font-size:21px}
+  button,select {padding-block:16px}
+  button.primary {font-size:21px;padding-block:23px}
+  .host-grid {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+}
+#app:has(.show-overlay) .lottery-wrap {visibility:hidden;pointer-events:none}
+.show-overlay {
+  position:fixed;inset:0;z-index:2000;display:grid;place-content:center;text-align:center;gap:3vh;
+  background:radial-gradient(ellipse at 50% 90%,#a93d32,#5d1028 60%,#230e21);color:#ffe8ad;
+  h2 {font-size:clamp(30px,6vw,100px);max-width:90vw;overflow-wrap:anywhere}
+  p {font-size:clamp(20px,3vw,48px)}
+  img {max-height:42vh;max-width:65vw;margin:auto;border-radius:20px}
+  button {border:1px solid #fff6;background:#2f0b1d;color:white;border-radius:10px;padding:12px 22px;position:absolute;right:16px;bottom:16px}
+  .roll {display:grid;gap:1.5vh;max-width:85vw;width:900px;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
+  .roll strong {font-size:clamp(15px,2vw,32px);overflow-wrap:anywhere;padding:12px;background:#ffffff10;border-radius:10px}
+  .roll small {display:block;color:#fff;font-size:.7em}
+  @media(max-width:600px){
+    .roll {grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+    .roll strong {padding:7px}
+  }
+}

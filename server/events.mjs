@@ -1,6 +1,7 @@
 import { setTicket, issueCode, recover, recoveryLink, bonus, review } from './operations.mjs'
 import { signupHandler } from './signups.mjs'
 import { backupService } from './backup.mjs'
+import { controlRoom } from './control.mjs'
 import express from 'express'
 import { remapScenes, validateAppearance } from './appearance.mjs'
 import { rateLimit } from 'express-rate-limit'
@@ -9,7 +10,7 @@ import { join,resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHmac } from 'node:crypto'
 import { folder, root, hash, token, transaction, poolFor, queries, matches, secret } from './db.mjs'
-import { check, text, person, image, insertGuest, rosterChanged, validatePrizes, publicEvent, lockSnapshot, publish, claimBlockReason } from './domain.mjs'
+import { check, text, person, insertGuest, rosterChanged, validatePrizes, publicEvent, lockSnapshot, publish, claimBlockReason } from './domain.mjs'
 
 const cookie = (req,key) => req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(key+'='))?.slice(key.length+1) || ''
 const roles = ['owner','operator','host','staff']
@@ -112,6 +113,7 @@ export function createEvents({pool, directory=folder, origin, signingKey, now=Da
   function isDevice(req,e) {
     return e.device && hash(cookie(req,deviceKey(e.id)))===e.device
   }
+  controlRoom(api,db,actor,roleFor,isDevice)
   // 后台独立彩排只读已发布的奖项和外观，不需要绑定正式设备，不返回人员及进度。
   api.get('/screen/:id/preview',async(req,res)=>{
     const e=await db.one('SELECT * FROM events WHERE id=?',req.params.id)
@@ -483,7 +485,7 @@ export function createEvents({pool, directory=folder, origin, signingKey, now=Da
   app.use('/api',(_req,res)=>res.status(404).json({error:'接口不存在'}))
   const dist=join(root,'dist-events')
   app.use(express.static(dist))
-  app.get(/^\/(admin|screen|h5)(\/[a-zA-Z0-9_-]+)*\/?$/,(_req,res)=>res.sendFile(join(dist,'index.html')))
+  app.get(/^\/(admin|screen|h5|control)(\/[a-zA-Z0-9_-]+)*\/?$/,(_req,res)=>res.sendFile(join(dist,'index.html')))
   app.use((err,_req,res,_next)=>{
     if(err.code==='ER_DUP_ENTRY') return res.status(409).json({error:'工号、账号或记录重复，请核对'})
     if(err.safe) return res.status(err.status).json({error:err.message})

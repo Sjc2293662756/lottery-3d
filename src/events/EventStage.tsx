@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import Lottery from '../views/lottery/components/Lottery'
+import RemoteStage,{ lastBackup, useRoundBackup } from './RemoteStage'
 import { toast } from '../views/lottery/components/feedback'
 import { bus } from '../views/lottery/core/event-bus'
 import lottery, { isActivityStale } from '../views/lottery/core/lottery-config'
@@ -185,6 +186,7 @@ function connect(run:Run) {
 }
 
 export default function EventStage(){
+  useRoundBackup()
   const [run,setRun]=useState<Run>()
   const [error,setError]=useState('')
   useEffect(()=>{
@@ -193,7 +195,7 @@ export default function EventStage(){
     return ()=>{alive=false}
   },[])
   useEffect(()=>{if(run)return connect(run)},[run])
-  if(run)return <Lottery/>
+  if(run)return <><Lottery/><RemoteStage/></>
   async function recover(file:File){
     try{
       const record=await post<Run>('snapshot')
@@ -222,6 +224,13 @@ export default function EventStage(){
     {error && loadUserConfig() && <p><label>从验证文件恢复 <input type="file" accept=".json" onChange={e=>{
       const file=e.target.files?.[0];e.target.value='';if(file)void recover(file)
     }}/></label></p>}
+    {error && loadUserConfig() && <button onClick={async()=>{
+      try{
+        const pkg=await lastBackup()
+        if(!pkg)throw new Error('本机没有可用副本，请导入验证文件')
+        await recover(new File([JSON.stringify(pkg)],'本机备份.json'))
+      }catch(err){setError(explain(err))}
+    }}>核对上次本机备份</button>}
     {error && <a style={{color:'inherit'}} href="/screen">返回大屏配对</a>}
   </main>
 }

@@ -8,7 +8,7 @@ if (events && !path.length && page) {
   const destination = page === 'admin' ? '/admin' : page === 'join' ? '/h5/' + id :
     page === 'redeem' ? '/h5/redeem' + location.hash : query.has('demo') ? '/screen/demo' : '/screen/' + id
   location.replace(destination)
-} else if (events && path[0] === 'admin') {
+} else if (events && (path[0] === 'admin' || path[0] === 'control')) {
   void import('./events/Admin')
 } else if (events && (path[0] === 'h5' || (path[0] === 'screen' && !query.has('show') && !query.has('mode')))) {
   void import('./meeting/Portal')

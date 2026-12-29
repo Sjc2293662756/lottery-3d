@@ -5,6 +5,7 @@ export const scoped = (key: string) => screenId ? key + ':' + screenId : key
 export const progressKey = scoped('___lottery___')
 
 export interface StageGate {
+  paused?: boolean
   blocked: string
   correct: (cardIds: string[], apply: () => boolean) => Promise<boolean>
 }

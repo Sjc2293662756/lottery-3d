@@ -70,7 +70,9 @@ export function mountGlobe(canvas: HTMLCanvasElement, announce: (people: Guest[]
     ctx.fillStyle = glow
     ctx.fillRect(-r * 1.3, -r * 1.3, r * 2.6, r * 2.6)
     ctx.fillStyle = '#ffd28a'
-    for (const s of sparks) {
+    const low = added >= 500
+    for (let k = 0; k < sparks.length; k += low ? 4 : 1) {
+      const s = sparks[k]
       const x = (s.x - .5) * width
       const y = (.5 - (s.y + time * s.speed) % 1) * height
       const size = (1 + Math.cos(s.x * 99 + time * 1.3)) * 1.15 + .25
@@ -78,7 +80,7 @@ export function mountGlobe(canvas: HTMLCanvasElement, announce: (people: Guest[]
       ctx.fillRect(x, y, size, size)
     }
     // 球面上的点在轮廓处自然聚集，未签到时仍有完整的星球。
-    for (let i = 0; i < 1800; i++) {
+    for (let i = 0; i < 1800; i += low ? 5 : 1) {
       const p = project(i * golden + time * .075, (i + .5) / 900 - 1)
       const size = (.9 + (i % 6) * .23) * p.scale
       ctx.globalAlpha = (.25 + .17 * p.z) * (.8 + .35 * Math.sin(i + time * 2))
@@ -166,9 +168,9 @@ export function mountGlobe(canvas: HTMLCanvasElement, announce: (people: Guest[]
     elapsed += dt
     const t = reduce.matches ? 0 : elapsed
     if (!batch.length && queue.length) {
-      // 每组至多三人，完整展示头像与姓名。高峰期只加快欢迎节奏，不抽样丢人。
+      // 高峰期分两排亮相，所有头像按签到顺序加入球面。
       speed = queue.length > 9 ? 2.3 : queue.length > 3 ? 1.6 : 1
-      batch = queue.splice(0, 3).map(portrait)
+      batch = queue.splice(0, queue.length>12 ? 8 : 3).map(portrait)
       arrival = elapsed
       announce(batch.map(item => item.guest))
       announced = true
@@ -203,15 +205,16 @@ export function mountGlobe(canvas: HTMLCanvasElement, announce: (people: Guest[]
     if (batch.length) {
       const n = batch.length
       const pop = reduce.matches ? 1 : smooth(age / .44) * (1 + .12 * Math.sin(Math.PI * clamp(age / .65)))
-      const big = radius * (n === 1 ? .37 : .245)
+      const big = radius * (n === 1 ? .37 : n>3 ? .17 : .245)
       for (let i = 0; i < batch.length; i++) {
         const p = view[residents.length + i]
-        const start = (i - (n - 1) / 2) * big * 2.4
+        const cols = n>3 ? 4 : n
+        const start = (i%cols - (cols - 1) / 2) * big * 2.4
         const x = mix(start, p.x, flight)
-        const y = mix(-radius * .22, p.y, flight) - Math.sin(flight * Math.PI) * radius * .28
+        const y = mix(radius * (n>3 ? -.4+Math.floor(i/cols)*.4 : -.22), p.y, flight) - Math.sin(flight * Math.PI) * radius * .28
         const size = mix(big * pop, p.size, flight)
         ctx.save()
-        ctx.shadowBlur = 38 * (1 - flight)
+        ctx.shadowBlur = (total>=500?0:38) * (1 - flight)
         ctx.shadowColor = '#ffaf63'
         face(p.item, x, y, size, 1, false)
         ctx.restore()
@@ -225,6 +228,14 @@ export function mountGlobe(canvas: HTMLCanvasElement, announce: (people: Guest[]
   }
   frame = requestAnimationFrame(animate)
   return {
+    stats: () => ({people:added,queue:queue.length+batch.length}),
+    skip() {
+      residents.push(...batch,...queue.map(portrait))
+      queue.length=0
+      batch=[]
+      announced=false
+      announce([])
+    },
     update(people: Guest[]) {
       if (first) residents.push(...people.map(portrait))
       else queue.push(...people.slice(added))
