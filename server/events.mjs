@@ -226,6 +226,24 @@ export function createEvents({pool, directory=folder, origin, signingKey, now=Da
     await backups.create()
     res.json(await backups.report())
   })
+  api.post('/archive/:id/clear',limit(3),async(req,res)=>{
+    check(req.staff.is_admin,'仅系统管理员可清理归档',403)
+    const id=req.params.id
+    const before=await db.one("SELECT title FROM events WHERE id=? AND status='archived'",id)
+    check(before && before.title===req.body.title,'活动未归档或确认名称不匹配',409)
+    const backup=await backups.create()
+    await transaction(pool,async tx=>{
+      const e=await current(tx,id)
+      check(e?.status==='archived' && e.title===req.body.title,'活动状态有变化',409)
+      check(!await tx.one('SELECT 1 FROM additional_draws WHERE parent_id=?',id),'请先清理关联的加奖场次',409)
+      for(const table of ['additional_draws','claim_reviews','ticket_recovery','awards','publications','runs','participants','receipts','event_roles','old_links','audit_log']){
+        await tx.run('DELETE FROM '+table+' WHERE event_id=?',id)
+      }
+      await tx.run('DELETE FROM events WHERE id=?',id)
+      await tx.audit(id,req.staff.username,'清理归档记录',backup)
+    })
+    res.json({backup})
+  })
   api.post('/password',limit(12),async(req,res)=>{
     const {currentPassword,newPassword,username=req.staff.username}=req.body
     check(req.staff.is_admin || username===req.staff.username,'无权重置其他账号',403)

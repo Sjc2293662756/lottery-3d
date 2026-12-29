@@ -131,6 +131,9 @@ function DashboardApp(){
   const reconnect=<button type="button" onClick={retry} disabled={refreshing}>{refreshing?'正在重试…':'立即重试'}</button>
   if(!listing) return <div className="wait">{network||'正在载入…'} {network && <>{reconnect} <a href="/admin">返回活动列表</a></>}</div>
   if(location.pathname.startsWith('/control/') && eventId)return <Control id={eventId}/>
+  if(location.pathname==='/control' || location.pathname==='/control/')return <main className="host-console"><h1>请选择主持场次</h1><div className="stack">
+    {listing.events.filter(e=>!['archived'].includes(e.status)&&(!('permission' in e) || listing.user.is_admin || ['owner','host'].includes(String(e.permission)))).map(e=><a key={e.id} className="btn" href={'/control/'+e.id}>{e.title} · {statusNames[e.status]}</a>)}
+    <a href="/admin">返回活动后台</a></div></main>
   const e=data?.event
   const role=data?.role
   const owner=role==='owner'
@@ -185,7 +188,7 @@ function DashboardApp(){
     <div className="surface">
       <header className="top"><div>{e && <a href="/admin"><ArrowLeft/>活动列表</a>} {e && <span> / </span>} {title}</div>
         <div className="actions"><button className="bare" onClick={()=>setPasswordUser(listing.user.username)}>修改口令</button>
-        <button className="bare" title="退出登录" onClick={()=>void run(async()=>{await api('logout',{});location.assign('/admin')})}>{listing.user.username}<LogOut/></button></div>
+        <button className="bare" aria-label="退出登录" title="退出登录" onClick={()=>void run(async()=>{await api('logout',{});location.assign('/admin')})}>{listing.user.username}<LogOut/></button></div>
       </header>
       <div className="page" aria-busy={busy}>
         {(failure||message) && <button className={'notice '+(failure?'failure':'')} role="alert" onClick={()=>{setFailure('');setMessage('')}}>{failure||message}<X/></button>}
@@ -271,6 +274,13 @@ function DashboardApp(){
             {!staff && <AwardReport data={data} run={run} change={change}/>}</>}
           {active==='audit' && <section className="box"><h2>最近 100 条操作</h2>{data.logs.map((l,i)=><div className="record" key={i}><div><b>{names[l.action]||l.action}</b> {l.detail}<p>{l.actor}</p></div><small>{localTime(l.time)}</small></div>)}</section>}
           {active==='settings' && <Backup run={run}/>}
+          {active==='settings' && e.status==='archived' && <section className="box">
+            <h2>清理归档数据</h2><p>仅清理本场数据库记录。清理前自动创建加密备份，媒体文件与历史备份另行保留。</p>
+            <button className="primary" disabled={busy} onClick={()=>{
+              const title=prompt('将删除本场人员、中奖和核销记录。请输入完整活动名称确认。')
+              if(title!==null)void run(async()=>{await api('archive/'+e.id+'/clear',{title});location.assign('/admin')})
+            }}>备份并清理本场</button>
+          </section>}
           {active==='settings' && <section className="box"><div className="row"><h2>工作人员与活动权限</h2><button onClick={()=>setAccount(true)}>添加账号</button></div>
             <p>账号启停对所有活动生效。分配的角色仅限本场。</p>
             {data.accounts.map(a=><div className="record" key={a.username}><b>{a.username}</b><div className="actions"><button onClick={()=>setPasswordUser(a.username)}>重置口令</button><select aria-label={a.username+'角色'} value={a.permission||''} onChange={ev=>void run(()=>change('role',{username:a.username,permission:ev.target.value}))}>

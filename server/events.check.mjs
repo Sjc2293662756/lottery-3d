@@ -165,6 +165,11 @@ test('角色隔离、导入批次复用、人工发放与结束归档',async t=>
     await admin(path+'/finish',{...(await admin(path)).event,reason:'已完成'})
     await admin(path+'/archive',{...(await admin(path)).event,reason:'已对账'})
     await admin(path+'/participant',{name:'迟到'},409)
+    const cleanup='archive/'+id+'/clear'
+    await staff(cleanup,{title:e.title},403)
+    await admin(cleanup,{title:'其他活动'},409)
+    assert.ok((await admin(cleanup,{title:e.title})).backup)
+    await admin(path,null,404)
     await admin('accounts',{username,enabled:false})
     await staff(path,null,401)
   }finally{
