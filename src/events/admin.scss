@@ -109,6 +109,12 @@ th {color:#686a79;font-weight:600;background:#f7f7fa}
 .failure {color:#ae2339;background:#fff2f0}
 form,fieldset,label:not(.btn) {display:grid;gap:18px;min-width:0}
 fieldset {padding:0;border:0;margin:0}
+.dashboard-content {display:block}
+.sync-warning {display:flex;align-items:center;justify-content:space-between;gap:10px 20px;flex-wrap:wrap;margin-bottom:22px;padding:14px 18px;background:#fff7e8;border:1px solid #eed5a6;border-radius:12px;color:#77430c;font-size:14px}
+.sync-warning strong {display:block;margin-bottom:3px}
+.sync-warning span {font-size:13px}
+.sync-warning button {padding:8px 12px}
+.sync-warning .bare {padding:8px}
 label:not(.btn) {font-size:14px;font-weight:550;gap:6px}
 label.inline {display:flex}
 input,select {font-weight:400}

@@ -47,9 +47,14 @@ export const media = (id:string,key:string) => '/api/v1/media/'+id+'/'+key
 export class RequestError extends Error {
   constructor(message: string, public status: number) { super(message) }
 }
-export async function request<T>(path: string, data?: object): Promise<T> {
+export class ConnectionError extends Error {}
+export type RequestOptions = {signal: AbortSignal; timeout: number}
+export async function request<T>(path: string, data?: object, options?: RequestOptions): Promise<T> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 15000)
+  const abort = () => controller.abort()
+  if (options?.signal.aborted) abort()
+  else options?.signal.addEventListener('abort', abort, {once:true})
+  const timer = setTimeout(abort, options?.timeout ?? 15000)
   try {
     const res = await fetch('/api/' + path, {
       cache: 'no-store', signal: controller.signal,
@@ -60,10 +65,12 @@ export async function request<T>(path: string, data?: object): Promise<T> {
     if (!res.ok) throw new RequestError(result.error, res.status)
     return result
   } catch (error) {
-    if (error instanceof TypeError || controller.signal.aborted) throw new Error('无法连接签到服务，请检查网络', { cause: error })
+    if (controller.signal.aborted) throw new ConnectionError('请求超时，请检查网络', { cause: error })
+    if (error instanceof TypeError) throw new ConnectionError('无法连接签到服务，请检查网络', { cause: error })
     throw error
   } finally {
     clearTimeout(timer)
+    options?.signal.removeEventListener('abort', abort)
   }
 }
 export const roster = (id: string) => request<{ event: Activity; people: Guest[] }>('admin/roster?id=' + encodeURIComponent(id))

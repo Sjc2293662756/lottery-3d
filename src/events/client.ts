@@ -1,7 +1,7 @@
-import { request,requestId } from '../meeting/api'
+import { request,requestId,type RequestOptions } from '../meeting/api'
 import { decodeTextFile, escapeCsvCell, parseRosterFileText, parseRosterTable, type RosterEntry } from '../views/lottery/core/config-store'
 
-export const api=<T,>(path:string,body?:object)=>request<T>('v1/'+path,body)
+export const api=<T,>(path:string,body?:object,options?:RequestOptions)=>request<T>('v1/'+path,body,options)
 export const statusNames:Record<string,string>={draft:'草稿',open:'开放中',locked:'已锁定',live:'抽奖中',finished:'已结束',archived:'已归档'}
 export const awardNames:Record<string,string>={issued:'待领取',redeemed:'已领取',held:'冻结中',void:'已作废'}
 export const roleNames:Record<string,string>={owner:'活动负责人',operator:'现场运营',host:'主持人',staff:'核销员'}

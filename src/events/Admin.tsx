@@ -3,7 +3,7 @@ import { useState,useEffect,useRef } from 'react'
 import type { FormEvent,ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Activity as Pulse, ArrowLeft, ArrowRight, CalendarDays, ChartNoAxesCombined, CircleCheck, ClipboardList, Copy, ExternalLink, Gift, LayoutDashboard, LogOut, MonitorPlay, Plus, QrCode, Settings, ShieldCheck, Sparkles, Ticket, Trash2, Trophy, Upload, Users, X } from 'lucide-react'
-import { media,numberOf,RequestError,requestId } from '../meeting/api'
+import { ConnectionError,media,numberOf,RequestError,requestId } from '../meeting/api'
 import { SCENES } from '../views/lottery/stage/catalog'
 import { THEMES } from '../views/lottery/core/lottery-theme'
 import { MUSIC_PRESETS } from '../views/lottery/core/music-presets'
@@ -48,6 +48,9 @@ function DashboardApp(){
   const [message,setMessage]=useState('')
   const [failure,setFailure]=useState('')
   const [network,setNetwork]=useState('')
+  const [dismissed,setDismissed]=useState(false)
+  const [lastSync,setLastSync]=useState('')
+  const [refreshing,setRefreshing]=useState(false)
   const [revision,setRevision]=useState(0)
   const [busy,setBusy]=useState(false)
   const [pair,setPair]=useState('')
@@ -57,38 +60,73 @@ function DashboardApp(){
   const [account,setAccount]=useState(false)
   const [cloning,setCloning]=useState<string>()
   const timer=useRef(0)
+  const retry=()=>setRevision(v=>v+1)
   useEffect(()=>{
-    let stopped=false, next=0
+    let stopped=false, next=0, current:AbortController|undefined
+    function offline(){
+      current?.abort()
+      clearTimeout(next)
+      setRefreshing(false)
+      setNetwork('网络已断开')
+    }
     async function pull(){
+      clearTimeout(next)
+      if(!navigator.onLine){offline();return}
+      current?.abort()
+      const controller=new AbortController()
+      current=controller
+      const options={signal:controller.signal,timeout:8000}
+      setRefreshing(true)
       try{
-        const list=await api<Listing>('events')
-        const info=eventId?await api<Dashboard>('events/'+eventId):undefined
-        if(stopped)return
-        setListing(list);setData(info);setNetwork('')
+        // 只在两份数据都成功返回后解除只读，旧请求不能覆盖重连后的结果。
+        const [list,info]=await Promise.all([
+          api<Listing>('events',undefined,options),
+          eventId?api<Dashboard>('events/'+eventId,undefined,options):undefined,
+        ])
+        if(stopped||controller.signal.aborted)return
+        setListing(list);setData(info);setNetwork('');setDismissed(false)
+        setLastSync(new Date().toLocaleTimeString('zh-CN',{hour12:false}))
       }catch(err){
-        if(stopped)return
+        if(stopped||controller.signal.aborted)return
+        controller.abort()
         if(err instanceof RequestError && err.status===401){setLogin(true);return}
         if(err instanceof RequestError && [403,404].includes(err.status)){setData(undefined);setListing(undefined)}
         setNetwork(errorOf(err))
+      }finally{
+        if(!stopped && current===controller)setRefreshing(false)
       }
       if(!stopped)next=window.setTimeout(pull,eventId?4000:12000)
     }
+    window.addEventListener('offline',offline)
+    window.addEventListener('online',pull)
     void pull()
-    return ()=>{stopped=true;clearTimeout(next)}
+    return ()=>{
+      stopped=true;clearTimeout(next);current?.abort()
+      window.removeEventListener('offline',offline)
+      window.removeEventListener('online',pull)
+    }
   },[revision])
   async function run(fn:()=>Promise<unknown>,notice='已保存'){
     if(busy)return
+    if(network||!navigator.onLine){setFailure('数据尚未同步，请在恢复连接后再操作');return}
     setBusy(true);setFailure('');setMessage('')
     try{
       await fn()
       setRevision(v=>v+1);setMessage(notice)
       clearTimeout(timer.current)
       timer.current=window.setTimeout(()=>setMessage(''),3500)
-    }catch(err){setFailure(errorOf(err))}
+    }catch(err){
+      if(err instanceof ConnectionError){
+        setNetwork(errorOf(err))
+        setFailure('操作结果尚未确认，请在同步后核对，避免重复提交')
+        retry()
+      }else setFailure(errorOf(err))
+    }
     finally{setBusy(false)}
   }
   if(login)return <Login/>
-  if(!listing) return <div className="wait">{network||'正在载入…'} {network && <a href="/admin">返回活动列表</a>}</div>
+  const reconnect=<button type="button" onClick={retry} disabled={refreshing}>{refreshing?'正在重试…':'立即重试'}</button>
+  if(!listing) return <div className="wait">{network||'正在载入…'} {network && <>{reconnect} <a href="/admin">返回活动列表</a></>}</div>
   const e=data?.event
   const role=data?.role
   const owner=role==='owner'
@@ -140,7 +178,17 @@ function DashboardApp(){
         <button className="bare" title="退出登录" onClick={()=>void run(async()=>{await api('logout',{});location.assign('/admin')})}>{listing.user.username}<LogOut/></button>
       </header>
       <div className="page" aria-busy={busy}>
-        {(failure||message||network) && <button className={'notice '+(failure||network?'failure':'')} role="alert" onClick={()=>{setFailure('');setMessage('')}}>{failure||network||message}<X/></button>}
+        {(failure||message) && <button className={'notice '+(failure?'failure':'')} role="alert" onClick={()=>{setFailure('');setMessage('')}}>{failure||message}<X/></button>}
+        {network && <div className="sync-warning">
+          <div>
+            {!dismissed && <strong role="alert">{network}。连接恢复后将自动同步。</strong>}
+            <span role="status">只读模式 · 上次同步 {lastSync}，数据可能已过期</span>
+          </div>
+          <div className="actions">{reconnect}
+            {!dismissed && <button className="bare" aria-label="关闭连接提示" onClick={()=>setDismissed(true)}><X/></button>}
+          </div>
+        </div>}
+        <fieldset className="dashboard-content" disabled={!!network}>
         {!e && <><div className="banner"><div><small>EVENTS　/　活动中心</small><h1>我的活动</h1><p>共 {listing.events.length} 场活动　·　{listing.events.filter(c=>c.status==='live'||c.status==='open').length} 场进行中</p></div>
           <div className="orb-art"><i/><i/><i/><i/></div>
           {listing.user.is_admin===1 && <button onClick={()=>setCloning('')}><Plus/>新建活动</button>}</div>
@@ -156,12 +204,12 @@ function DashboardApp(){
           <div className="section-title"><div><h1>{e.title}</h1><div className="inline"><Status state={e.status}/><small>{label(e)} · {roleNames[data.role]}</small></div></div>
             {owner && <div className="actions">
               {e.status==='draft' && <><button disabled={people.length>0} onClick={()=>{if(confirm('确认删除空草稿？'))void run(async()=>{await change('delete');location.assign('/admin')})}}><Trash2/>删除草稿</button><button className="primary" onClick={()=>transition('open','确认开放本场活动？')}>开放活动</button></>}
-              {e.status==='open' && <button className="primary" onClick={()=>transition('lock','已登记 '+people.length+' 人，有效 '+eligible.length+' 人，排除 '+(people.length-eligible.length)+' 人，奖品 '+total+' 份。锁定后无法追加或修改，确定继续？')}>截止并锁定名单</button>}
+              {e.status==='open' && <button className="primary" disabled={busy||!eligible.length||eligible.length<total} onClick={()=>transition('lock','已登记 '+people.length+' 人，有效 '+eligible.length+' 人，排除 '+(people.length-eligible.length)+' 人，奖品 '+total+' 份。锁定后无法追加或修改，确定继续？')}>截止并锁定名单</button>}
               {e.status==='live' && <button onClick={()=>transition('finish','确认展示设备已停止抽奖，并已核对所有结果')}>结束抽奖</button>}
               {e.status==='finished' && <button onClick={()=>transition('archive','确认所有领奖已处理完毕，归档后停止领取与查询')}>归档活动</button>}
             </div>}
           </div>
-          {active==='overview' && <Overview data={data}/>}
+          {active==='overview' && <Overview data={data} stale={!!network}/>}
           {active==='people' && <section className="box">
             <div className="row"><h2>有效人员 {eligible.length} / {people.length}</h2><input type="search" placeholder="搜索姓名、工号、部门、幸运号" value={filter} onChange={ev=>setFilter(ev.target.value)}/></div>
             <div className="actions">
@@ -188,7 +236,7 @@ function DashboardApp(){
             <Invitation e={e}/></div>}
           {active==='prizes' && <Prizes key={e.version} e={e} submit={b=>void run(()=>change('configure',b))} error={setFailure}/>}
           {active==='screen' && <div className="columns"><section className="box"><h2>正式展示设备</h2>
-            <p>{e.paired?(online(e)?'设备在线':'已配对，等待设备心跳'):'在投影电脑打开大屏，输入一次性配对码。配对码有效期 5 分钟。'}</p>
+            <p>{network?'待同步后确认设备状态':e.paired?(online(e)?'设备在线':'已配对，等待设备心跳'):'在投影电脑打开大屏，输入一次性配对码。配对码有效期 5 分钟。'}</p>
             <div className="actions"><External href={'/screen/'+(e.paired?e.id:'')}>打开大屏</External>
               {!e.paired && <button className="primary" onClick={()=>void run(async()=>setPair((await change<{code:string}>('pair')).code),'')}>生成配对码</button>}
               {owner && e.paired && <button onClick={()=>{if(confirm('确认原设备已停止且已备份？撤销后原设备将失去发布权限。'))void run(async()=>{await change('revoke');setPair('')})}}>撤销设备</button>}</div>
@@ -213,6 +261,7 @@ function DashboardApp(){
               <button onClick={()=>{if(confirm('确定调整此账号在所有活动的登录权限？'))void run(()=>api('accounts',{username:a.username,enabled:!a.enabled}))}}>{a.enabled?'停用':'启用'}</button></div></div>)}
           </section>}
         </>}
+        </fieldset>
       </div>
     </div>
     {cloning!==undefined && <Modal title={cloning?'复制活动':'新建活动'} close={()=>setCloning(undefined)}>
@@ -261,7 +310,7 @@ function Invitation({e}:{e:Activity}){
     <p>{e.status==='draft'?'活动开放后才可签到。':''}{['localhost','127.0.0.1'].includes(location.hostname)?'本机预览地址，手机访问需部署到 HTTPS。':'请提前用微信实测扫码。'}</p>
   </aside>
 }
-function Overview({data}:{data:Dashboard}){
+function Overview({data,stale}:{data:Dashboard;stale:boolean}){
   const {event:e,people,awards}=data
   const valid=people.filter(p=>p.eligible)
   const total=e.prizes.reduce((s,p)=>s+p.count,0)
@@ -274,10 +323,10 @@ function Overview({data}:{data:Dashboard}){
   return <>
     <div className="metrics">{series.map(([title,num,Icon])=><div key={title} className="box"><div><Icon/>{title}</div><strong>{Math.max(num,0)}</strong></div>)}</div>
     <div className="columns"><div className="stack">
-      <section className="box"><div className="row"><h2>现场进度</h2><small>每 4 秒更新</small></div>
+      <section className="box"><div className="row"><h2>现场进度</h2><small>{stale?'等待同步':'每 4 秒更新'}</small></div>
         <div className="steps">{['活动筹备','人员登记','锁定名单','正式抽奖','结束发奖','归档'].map((s,i)=><div key={s} className={i<=Object.keys(statusNames).indexOf(e.status)?'done':''}><i>{i+1}</i>{s}</div>)}</div>
         <div className="record"><div><b><MonitorPlay/> 展示设备</b><p>{e.lastSeen?'上次连接 '+localTime(e.lastSeen):'从展示大屏生成配对码，将活动投至会场。'}</p></div>
-          <span>{online(e)?'在线':e.paired?'等待心跳':'未配对'}</span></div>
+          <span>{stale?'状态待确认':online(e)?'在线':e.paired?'等待心跳':'未配对'}</span></div>
         <div className="record"><div><b><Gift/> {e.prizes.length} 个奖项 · {total} 份奖品</b><p>排除 {people.length-valid.length} 人，待领取 {wins.length-received} 人</p></div>
           <span>{total>valid.length?'名额超过人数':'人数充足'}</span></div>
         <div className="record"><div><b><Pulse/> 结果同步</b><p>服务器已确认版本 {e.revision}</p></div>
