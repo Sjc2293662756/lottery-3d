@@ -1,0 +1,424 @@
+import express from 'express'
+import { rateLimit } from 'express-rate-limit'
+import { readFileSync } from 'node:fs'
+import { join,resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createHmac } from 'node:crypto'
+import { folder, root, hash, token, transaction, poolFor, queries, matches, secret } from './db.mjs'
+import { check, text, person, image, insertGuest, rosterChanged, validatePrizes, publicEvent, lockSnapshot, publish, checkIssue } from './domain.mjs'
+
+const cookie = (req,key) => req.headers.cookie?.split(/;\s*/).find(c => c.startsWith(key+'='))?.slice(key.length+1) || ''
+const roles = ['owner','operator','host','staff']
+const only = (role,...allowed) => check(role==='owner' || allowed.includes(role),'当前账号没有该操作权限',403)
+const checkVersion = (e,b) => check(b.version===e.version && b.rosterVersion===e.roster_version,'活动或名单已更新，请刷新核对',409)
+const editable = e => check(['draft','open'].includes(e.status),'活动已锁定，不能再修改名单和规则',409)
+const guestFields = 'id,num,name,employee_id AS employeeId,department,eligible,reason,wish,approved,created_at AS created'
+const current = (db,id) => db.one('SELECT * FROM events WHERE id=? FOR UPDATE',id)
+const nextStatus = { open:['draft','open'], finish:['live','finished'], archive:['finished','archived'] }
+
+
+export function createEvents({pool, directory=folder, origin, signingKey}) {
+  check(signingKey?.length>=32,'缺少服务密钥')
+  const sign = x => createHmac('sha256',signingKey).update(x).digest('hex')
+  const url = new URL(origin)
+  check(url.origin===origin && (url.protocol==='https:' || ['localhost','127.0.0.1'].includes(url.hostname)),'请配置 HTTPS 站点根地址')
+  const app = express()
+  const api = express.Router()
+  const db = queries(pool)
+  const options = {httpOnly:true,secure:url.protocol==='https:',sameSite:'lax',path:'/api',maxAge:86400000}
+  const limit = max => rateLimit({windowMs:60000,limit:max,message:{error:'请求频繁，请稍后重试'}})
+  app.disable('x-powered-by')
+  app.use((_req,res,next)=>{
+    res.set({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'})
+    next()
+  })
+  app.use('/api/v1',api)
+  api.use((req,res,next)=>{
+    res.set('Cache-Control','no-store')
+    check(req.headers.host===url.host,'请使用配置的访问地址',403)
+    if(req.method!=='GET') check(req.headers.origin===origin && req.is('application/json'),'无效请求来源',403)
+    next()
+  })
+  api.use('/sessions',limit(50))
+  api.use('/pair',limit(30))
+  api.use(express.json({limit:'8mb'}))
+  async function actor(req){
+    return db.one('SELECT a.username,a.is_admin FROM accounts a JOIN sessions s ON a.username=s.username WHERE s.digest=? AND s.expires_at>UTC_TIMESTAMP(3) AND a.enabled=1',hash(cookie(req,'events_session')))
+  }
+  async function roleFor(store,user,id) {
+    if(user?.is_admin) return 'owner'
+    const row = user && await store.one('SELECT permission FROM event_roles WHERE event_id=? AND username=?',id,user.username)
+    check(row,'无本场活动权限',403)
+    return row.permission
+  }
+  api.post('/sessions',async(req,res)=>{
+    const username=text(req.body.username,48,true)
+    const account=await db.one('SELECT * FROM accounts WHERE username=? AND enabled=1',username)
+    check(account && await matches(text(req.body.password,128,true),account.secret),'账号或口令错误',401)
+    const key=token(24)
+    await db.run('INSERT INTO sessions(digest,username,expires_at) VALUES(?,?,DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 1 DAY))',hash(key),username)
+    res.cookie('events_session',key,options).json({username})
+  })
+  api.post('/logout',async(req,res)=>{
+    await db.run('DELETE FROM sessions WHERE digest=?',hash(cookie(req,'events_session')))
+    res.clearCookie('events_session',{path:'/api'}).json({})
+  })
+
+  // 手机端只接受本人的随机凭证，旧版个人票可在对应活动继续使用。
+  const ticketKey = id => 'ticket_'+id
+  const presented = (req,e) => cookie(req,ticketKey(e.id)) || (e.legacy_hash ? cookie(req,'ticket') : '')
+  const lookup = (store,e,raw) => store.one('SELECT id,num,name,eligible FROM participants WHERE event_id=? AND ticket=?',e.id,hash(raw))
+  api.get('/public/:code',async(req,res)=>{
+    const e=await db.one('SELECT id,title,mode,status,code,legacy_hash,paused,claim_until FROM events WHERE code=?',req.params.code)
+    check(e && e.status!=='archived','活动已归档或链接无效',404)
+    const p=await lookup(db,e,presented(req,e))
+    const guest=p && {name:p.name,num:p.num,eligible:p.eligible}
+    if(p){
+      const win=await db.one('SELECT id,prize,state,redeemed FROM awards WHERE event_id=? AND active_pid=?',e.id,p.id)
+      if(win) Object.assign(guest,{prize:win.prize,redeemed:win.redeemed,state:win.state,
+        claim:win.state==='issued' && !e.paused && (!e.claim_until || e.claim_until>Date.now()) ? win.id+'.'+sign(win.id):null})
+    }
+    res.json({title:e.title,status:e.status,mode:e.mode,locked:Number(e.status!=='open'),guest})
+  })
+  api.post('/public/:code/checkins',limit(1800),async(req,res)=>{
+    const input=person(req.body)
+    const requestId=text(req.body.requestId,80,true)
+    check(/^[a-f0-9]{48}$/.test(requestId),'请刷新签到页重试')
+    const avatar=image(directory,req.body.avatar)
+    const saved=await transaction(pool,async tx=>{
+      const e=await tx.one('SELECT * FROM events WHERE code=? FOR UPDATE',req.params.code)
+      check(e,'活动不存在',404)
+      const key=sign(e.id+':'+requestId)
+      const old=presented(req,e)
+      if(old && await lookup(tx,e,old)) return {id:e.id,key:old}
+      const duplicate=await lookup(tx,e,key)
+      if(!duplicate){
+        check(e.status==='open' && e.mode==='scan','本场未开放扫码签到',409)
+        await insertGuest(tx,e,input,hash(key),avatar)
+        await rosterChanged(tx,e)
+      }
+      return {id:e.id,key}
+    })
+    res.cookie(ticketKey(saved.id),saved.key,{...options,maxAge:7*86400000}).json({ok:true})
+  })
+
+  // 大屏与后台登录分离，配对码只用一次。
+  const deviceKey=id=>'display_'+id
+  function isDevice(req,e) {
+    return e.device && hash(cookie(req,deviceKey(e.id)))===e.device
+  }
+  api.post('/pair',async(req,res)=>{
+    const code=text(req.body.code,16,true).toUpperCase()
+    const key=token(24)
+    const id=await transaction(pool,async tx=>{
+      const e=await tx.one('SELECT * FROM events WHERE pair_digest=? AND pair_until>UTC_TIMESTAMP(3) FOR UPDATE',hash(code))
+      check(e && !e.device && ['draft','open','locked','live'].includes(e.status),'配对码无效、已使用或已过期',409)
+      await tx.run('UPDATE events SET device=?,epoch=epoch+1,pair_digest=NULL,pair_until=NULL,last_seen=UTC_TIMESTAMP(3) WHERE id=?',hash(key),e.id)
+      await tx.audit(e.id,'display','大屏配对')
+      return e.id
+    })
+    res.cookie(deviceKey(id),key,options).json({id})
+  })
+  api.get('/screen/:id',async(req,res)=>{
+    const e=await db.one('SELECT * FROM events WHERE id=?',req.params.id)
+    check(e && isDevice(req,e),'请重新配对展示设备',403)
+    const after=Number(req.query.after || 0)
+    check(Number.isSafeInteger(after) && after>=0,'签到游标无效')
+    const reset=Number(req.query.version)!==e.version
+    const people=await db.run('SELECT num,name,avatar FROM participants WHERE event_id=? AND eligible=1 AND num>? ORDER BY num',e.id,reset?0:after)
+    const {count}=await db.one('SELECT COUNT(*) AS count FROM participants WHERE event_id=? AND eligible=1',e.id)
+    const wishes=await db.run("SELECT num,name,wish FROM participants WHERE event_id=? AND eligible=1 AND approved=1 AND wish<>'' ORDER BY num DESC LIMIT 16",e.id)
+    await db.run("UPDATE events SET last_seen=UTC_TIMESTAMP(3) WHERE id=? AND device=? AND status IN ('draft','open')",e.id,e.device)
+    res.json({event:publicEvent(e),reset,people,count,wishes})
+  })
+  api.get('/media/:id/:key',async(req,res)=>{
+    const e=await db.one('SELECT * FROM events WHERE id=?',req.params.id)
+    const key=req.params.key
+    check(e && /^[a-f0-9]{64}$/.test(key),'素材不存在',404)
+    if(!isDevice(req,e)) await roleFor(db,await actor(req),e.id)
+    check(e.prizes.some(p=>p.img===key) || e.appearance.logo===key || await db.one('SELECT id FROM participants WHERE event_id=? AND avatar=?',e.id,key),'没有本场素材',404)
+    res.type('jpeg').sendFile(join(directory,'media',key))
+  })
+  api.post('/screen/:id/:op',async(req,res)=>{
+    const b=req.body
+    const result=await transaction(pool,async tx=>{
+      const e=await current(tx,req.params.id)
+      check(e && isDevice(req,e),'展示设备已过期',403)
+      const op=req.params.op
+      const run=await tx.one('SELECT * FROM runs WHERE event_id=? FOR UPDATE',e.id)
+      check(run && ['locked','live'].includes(e.status),'活动尚未锁定或已结束',409)
+      if(op==='snapshot') return {id:run.id,snapshot:run.snapshot,revision:run.revision,epoch:e.epoch,binding:run.binding,appearance:e.appearance,correction:run.correction}
+      check(b.runId===run.id && b.epoch===e.epoch,'请重新载入正式设备',409)
+      if(op==='bind'){
+        check(text(b.binding,128,true) && (!run.binding || run.binding===b.binding),'已有另一份抽奖进度，请恢复原存档',409)
+        check(b.revision>=run.revision,'本机进度落后，请先恢复存档',409)
+        await tx.run('UPDATE runs SET binding=? WHERE event_id=?',b.binding,e.id)
+        await tx.run("UPDATE events SET status='live',last_seen=UTC_TIMESTAMP(3) WHERE id=?",e.id)
+      } else {
+        check(run.binding && b.binding===run.binding && e.status==='live','设备绑定不符',409)
+        if(op==='heartbeat'){
+          await tx.run('UPDATE events SET last_seen=UTC_TIMESTAMP(3),pending=? WHERE id=?',Number(b.revision>run.revision),e.id)
+          return {revision:run.revision,correction:run.correction,appearance:e.appearance,styleVersion:e.style_version}
+        }
+        if(op==='results'){
+          const receipt=await publish(tx,e,run,b)
+          if(run.revision!==receipt.revision) await tx.audit(e.id,'display','同步中奖','进度 '+receipt.revision+'，有效 '+b.winners.length+' 人')
+          return receipt
+        }
+        if(op==='hold'){
+          check(!run.correction && run.revision===b.base && b.targets?.length,'有待同步结果或其他更正',409)
+          const reason=text(b.reason,120,true)
+          const targets=[...new Set(b.targets)]
+          for(const pid of targets){
+            const r=await tx.run("UPDATE awards SET state='held' WHERE event_id=? AND active_pid=? AND state='issued'",e.id,pid)
+            check(r.affectedRows===1,'有奖品已领取或不能更正',409)
+          }
+          const correction={id:token(),targets}
+          await tx.run('UPDATE runs SET correction=? WHERE event_id=?',JSON.stringify(correction),e.id)
+          await tx.audit(e.id,'display','冻结更正',reason)
+          return correction
+        }
+        check(op==='cancel' && run.correction?.id===b.correctionId && run.correction && b.revision===run.revision,'更正状态有变化',409)
+        await tx.run("UPDATE awards SET state='issued' WHERE event_id=? AND state='held'",e.id)
+        await tx.run('UPDATE runs SET correction=NULL WHERE event_id=?',e.id)
+      }
+      await tx.audit(e.id,'display',op==='bind'?'绑定正式舞台':'取消冻结')
+      return {revision:run.revision}
+    })
+    res.json(result)
+  })
+
+  api.use(async (req,res,next)=>{
+    req.staff=await actor(req)
+    check(req.staff,'请登录',401)
+    next()
+  })
+  api.get('/events',async(req,res)=>{
+    const list=await db.run('SELECT e.id,e.title,e.status,e.mode,e.created_at AS created,r.permission,(SELECT COUNT(*) FROM participants p WHERE p.event_id=e.id AND eligible=1) AS total FROM events e LEFT JOIN event_roles r ON r.event_id=e.id AND r.username=? WHERE ?=1 OR r.permission IS NOT NULL ORDER BY created_at DESC',req.staff.username,req.staff.is_admin)
+    res.json({user:req.staff,events:list})
+  })
+  api.post('/accounts',async(req,res)=>{
+    const {username,password,enabled}=req.body
+    check(req.staff.is_admin,'需要系统管理员',403)
+    check(/^[A-Za-z0-9_-]{2,48}$/.test(text(username,48,true)) && username!==req.staff.username,'账号名不正确或与本人相同')
+    if(password){
+      check(text(password,128,true).length>=12,'口令至少 12 位')
+      await db.run('INSERT INTO accounts(username,secret) VALUES(?,?)',username,await secret(password))
+    } else {
+      check(typeof enabled==='boolean','需指定启停状态')
+      await db.run('UPDATE accounts SET enabled=? WHERE username=? AND is_admin=0',Number(enabled),username)
+      if(!enabled) await db.run('DELETE FROM sessions WHERE username=?',username)
+    }
+    res.json({})
+  })
+  api.post('/events',async(req,res)=>{
+    const b=req.body
+    check(req.staff.is_admin,'需要系统管理员',403)
+    const source=b.source && await db.one('SELECT * FROM events WHERE id=?',b.source)
+    const id=token()
+    const title=text(b.title,50,true)
+    const prizes=(source?.prizes || [{name:'幸运奖',count:1,everyTimeGet:1,presentation:'standard'}]).map(p=>({...p,id:token()}))
+    await transaction(pool,async tx=>{
+      await tx.run("INSERT INTO events(id,code,title,mode,status,prizes,appearance,created_at) VALUES(?,?,?,?,'draft',?,?,UTC_TIMESTAMP(3))",
+        id,token(),title,source?.mode || (b.mode==='import'?'import':'scan'),JSON.stringify(prizes),JSON.stringify(source?.appearance || {theme:'festive',sceneId:'corona',music:'auto'}))
+      await tx.audit(id,req.staff.username,'创建活动',title)
+    })
+    res.json({id})
+  })
+  api.get('/events/:id',async(req,res)=>{
+    const id=req.params.id
+    const role=await roleFor(db,req.staff,id)
+    const e=await db.one('SELECT * FROM events WHERE id=?',id)
+    check(e,'活动不存在',404)
+    if(role==='staff') return res.json({role,event:publicEvent(e)})
+    const people=await db.run('SELECT '+guestFields+' FROM participants WHERE event_id=? ORDER BY num',id)
+    const awards=await db.run('SELECT a.id,a.pid,p.name,p.num,a.prize,a.state,a.redeemed,a.redeemed_by AS worker,a.draw_index AS drawIndex FROM awards a JOIN participants p ON a.pid=p.id AND a.event_id=p.event_id WHERE a.event_id=? ORDER BY a.issued DESC',id)
+    const logs=role==='owner'?await db.run('SELECT action,actor,detail,created_at AS time FROM audit_log WHERE event_id=? ORDER BY seq DESC LIMIT 100',id):[]
+    const accounts=req.staff.is_admin?await db.run('SELECT a.username,a.enabled,r.permission FROM accounts a LEFT JOIN event_roles r ON a.username=r.username AND r.event_id=? WHERE a.is_admin=0',id):[]
+    const run=await db.one('SELECT revision,correction FROM runs WHERE event_id=?',id)
+    res.json({role,event:{...publicEvent(e),prizes:e.prizes,lastSeen:e.last_seen,paired:!!e.device,paused:!!e.paused,pending:!!e.pending,revision:run?.revision??0,correcting:!!run?.correction},people,awards,logs,accounts})
+  })
+  api.post('/events/:id/:op',async(req,res)=>{
+    const {id,op}=req.params
+    const b=req.body
+    const username=req.staff.username
+    const output=await transaction(pool,async tx=>{
+      const e=await current(tx,id)
+      check(e,'活动不存在',404)
+      const role=await roleFor(tx,req.staff,id)
+      only(role,...(['approve','participant','import','preview'].includes(op)?['operator']:op==='pair'?['host']:[]))
+      const prior=b.requestId && await tx.one('SELECT fingerprint,response FROM receipts WHERE event_id=? AND actor=? AND request_id=?',id,username,b.requestId)
+      const fp=hash(op+JSON.stringify(b))
+      if(prior){
+        check(prior.fingerprint===fp,'请求内容已变化',409)
+        return prior.response
+      }
+      check(e.status!=='archived' || ['export','role'].includes(op),'活动已归档',409)
+      let response={ok:true}
+      let detail=''
+      if(op==='configure'){
+        editable(e)
+        check(b.version===e.version,'规则已被更新',409)
+        const prizes=validatePrizes(b.prizes,directory,e.prizes)
+        await tx.run('UPDATE events SET title=?,prizes=?,version=version+1 WHERE id=?',text(b.title,50,true),JSON.stringify(prizes),id)
+      } else if(op==='appearance'){
+        check(b.styleVersion===e.style_version,'舞台主题已更新',409)
+        const style={theme:text(b.theme,30,true),sceneId:text(b.sceneId,32,true),music:text(b.music,32,true),logo:b.logo===e.appearance.logo?e.appearance.logo:image(directory,b.logo)}
+        await tx.run('UPDATE events SET appearance=?,style_version=style_version+1 WHERE id=?',JSON.stringify(style),id)
+      } else if(op==='role'){
+        check(req.staff.is_admin,'需要系统管理员',403)
+        await tx.run('DELETE FROM event_roles WHERE event_id=? AND username=?',id,b.username)
+        if(b.permission){
+          check(roles.includes(b.permission),'角色无效')
+          await tx.run('INSERT INTO event_roles VALUES(?,?,?)',id,b.username,b.permission)
+        }
+        detail=b.username+' '+(b.permission||'取消授权')
+      } else if(op==='pair'){
+        check(!e.device && e.status!=='finished','请先撤销旧设备',409)
+        const code=token(5).toUpperCase()
+        await tx.run('UPDATE events SET pair_digest=?,pair_until=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 5 MINUTE) WHERE id=?',hash(code),id)
+        response={code}
+      } else if(op==='revoke'){
+        check(!e.pending,'原设备仍有结果待同步',409)
+        await tx.run('UPDATE events SET device=NULL,pair_digest=NULL,last_seen=NULL,epoch=epoch+1 WHERE id=?',id)
+      } else if(op==='pause'){
+        await tx.run('UPDATE events SET paused=? WHERE id=?',Number(!!b.paused),id)
+        detail=b.paused?'暂停':'恢复'
+      } else if(op==='lock'){
+        checkVersion(e,b)
+        check(e.status==='open','当前不能锁定',409)
+        response=await lockSnapshot(tx,e)
+        check(response.count===b.count,'有效人数已变化',409)
+        detail=response.count+' 人'
+      } else if(op==='approve'){
+        const r=await tx.run('UPDATE participants SET approved=? WHERE event_id=? AND id=?',Number(b.approved===true),id,b.pid)
+        check(r.affectedRows,'记录不存在')
+        detail=b.pid+(b.approved?' 通过':' 撤下')
+      } else if(op==='participant'){
+        editable(e)
+        checkVersion(e,b)
+        if(b.pid){
+          const p=person(b)
+          const excluded=b.eligible===false
+          const reason=excluded?text(b.reason,160,true):null
+          const r=await tx.run('UPDATE participants SET name=?,employee_id=?,department=?,eligible=?,reason=?,avatar=IF(?,NULL,avatar) WHERE event_id=? AND id=?',
+            p.name,p.employeeId,p.department,Number(!excluded),reason,!!b.hideAvatar,id,b.pid)
+          check(r.affectedRows,'记录不存在')
+          detail=b.pid+' '+(reason||'更新')
+          await tx.run('UPDATE events SET version=version+1 WHERE id=?',id)
+        } else {
+          check(e.mode==='import','扫码活动请使用手机录入')
+          await insertGuest(tx,e,person(b))
+        }
+        await rosterChanged(tx,e)
+      } else if(op==='preview'||op==='import'){
+        editable(e)
+        checkVersion(e,b)
+        check(e.mode==='import' && Array.isArray(b.rows) && b.rows.length>0 && b.rows.length<=5000,'请导入 1 至 5000 行')
+        const known=new Set((await tx.run('SELECT employee_id FROM participants WHERE event_id=? AND employee_id IS NOT NULL',id)).map(p=>p.employee_id))
+        const problems=[]
+        const rows=[]
+        for(const [index,item] of b.rows.entries()){
+          try{
+            const p=person(item)
+            check(!p.employeeId || !known.has(p.employeeId),'工号重复')
+            if(p.employeeId) known.add(p.employeeId)
+            rows.push(p)
+          }catch(err){problems.push('第 '+(index+1)+' 条记录 '+err.message)}
+        }
+        const batch=sign(JSON.stringify([id,e.version,e.roster_version,b.rows]))
+        if(op==='preview') return {batch,problems,count:rows.length}
+        check(b.batch===batch && !problems.length,'预览不一致，请重新核对',409)
+        for(const p of rows) await insertGuest(tx,e,p)
+        await rosterChanged(tx,e)
+        detail=rows.length+' 人'
+      } else if(op==='delete'){
+        check(e.status==='draft' && e.next_num===1,'只允许删除空草稿',409)
+        await tx.run('DELETE FROM events WHERE id=?',id)
+      } else if(op==='export'){
+        detail=text(b.kind,30,true)
+      } else {
+        check(Object.hasOwn(nextStatus,op) && nextStatus[op][0]===e.status,'该操作不适用于当前状态',409)
+        checkVersion(e,b)
+        if(op==='finish'){
+          const run=await tx.one('SELECT correction,revision FROM runs WHERE event_id=?',id)
+          check(run && !run.correction && !e.pending && run.revision===b.revision && e.last_seen && Date.now()-e.last_seen.getTime()<30000,'设备离线或结果尚未对账',409)
+          detail=text(b.reason,160,true)
+          await tx.run('UPDATE events SET claim_until=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 7 DAY) WHERE id=?',id)
+        }
+        if(op==='archive') detail=text(b.reason,160,true)
+        await tx.run('UPDATE events SET status=?,version=version+1 WHERE id=?',nextStatus[op][1],id)
+      }
+      await tx.audit(id,username,op,detail)
+      if(b.requestId && !['pair','delete'].includes(op)){
+        await tx.run('INSERT INTO receipts VALUES(?,?,?,?,?)',id,username,text(b.requestId,96,true),fp,JSON.stringify(response))
+      }
+      return response
+    })
+    res.json(output)
+  })
+  api.post('/claims',limit(240),async(req,res)=>{
+    const b=req.body
+    const result=await transaction(pool,async tx=>{
+      let award
+      if(b.manual){
+        const role=await roleFor(tx,req.staff,b.eventId)
+        only(role,'staff')
+        const e=await tx.one("SELECT id FROM events WHERE id=? AND mode='import'",b.eventId)
+        check(e,'仅限导入活动')
+        award=await tx.one('SELECT a.id,a.event_id FROM awards a JOIN participants p ON a.active_pid=p.id AND p.event_id=a.event_id WHERE a.event_id=? AND p.num=?',b.eventId,b.num)
+      } else {
+        const code=text(b.code,128,true)
+        const [key]=code.split('.')
+        award=code===key+'.'+sign(key)?await tx.one('SELECT id,event_id FROM awards WHERE id=?',key):
+          await tx.one('SELECT id,event_id FROM awards WHERE legacy_claim=?',hash(code))
+      }
+      check(award,'无有效奖品',404)
+      const e=await current(tx,award.event_id)
+      only(await roleFor(tx,req.staff,e.id),'staff')
+      const info=await tx.one('SELECT a.id,p.name,p.num,a.prize,a.redeemed,a.state FROM awards a JOIN participants p ON a.pid=p.id AND p.event_id=a.event_id WHERE a.id=? FOR UPDATE',award.id)
+      check(info.state!=='void','领奖码已撤销',409)
+      if(b.confirm){
+        const requestId=text(b.requestId,96,true)
+        const prev=await tx.one('SELECT fingerprint,response FROM receipts WHERE event_id=? AND actor=? AND request_id=?',e.id,req.staff.username,requestId)
+        check(info.id===b.awardId,'请重新查验',409)
+        if(prev){
+          check(prev.fingerprint===hash(info.id),'请求已被使用',409)
+          return prev.response
+        }
+        check(info.state==='issued','已核销或冻结中',409)
+        checkIssue(e)
+        const changed=await tx.run("UPDATE awards SET state='redeemed',redeemed=UTC_TIMESTAMP(3),redeemed_by=? WHERE id=? AND state='issued'",req.staff.username,info.id)
+        check(changed.affectedRows===1,'已核销',409)
+        await tx.audit(e.id,req.staff.username,'领奖核销',info.id+(b.manual?' 人工核对':' 扫码'))
+        info.state='redeemed'
+        info.redeemed=new Date()
+        await tx.run('INSERT INTO receipts VALUES(?,?,?,?,?)',e.id,req.staff.username,requestId,hash(info.id),JSON.stringify(info))
+      }
+      return info
+    })
+    res.json(result)
+  })
+  app.use('/api',(_req,res)=>res.status(404).json({error:'接口不存在'}))
+  const dist=join(root,'dist-events')
+  app.use(express.static(dist))
+  app.get(/^\/(admin|screen|h5)(\/[a-zA-Z0-9_-]+)*\/?$/,(_req,res)=>res.sendFile(join(dist,'index.html')))
+  app.use((err,_req,res,_next)=>{
+    if(err.code==='ER_DUP_ENTRY') return res.status(409).json({error:'工号、账号或记录重复，请核对'})
+    if(err.safe) return res.status(err.status).json({error:err.message})
+    if(err.type) return res.status(err.status||400).json({error:'提交内容无效或文件过大'})
+    console.error('服务异常',err.code||err.name)
+    res.status(503).json({error:'服务暂不可用，请检查数据库连接和回执'})
+  })
+  return app
+}
+
+if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  const pool=poolFor()
+  await pool.query('SELECT version FROM schema_history WHERE version=1')
+  const port=Number(process.env.EVENTS_PORT || 18184)
+  const origin=process.env.EVENTS_ORIGIN || 'http://127.0.0.1:'+port
+  const {signingKey}=JSON.parse(readFileSync(join(folder,'access.json'),'utf8'))
+  const app=createEvents({pool,origin,signingKey})
+  app.listen(port,'127.0.0.1',()=>console.log('活动管理 '+origin+'/admin'))
+}
