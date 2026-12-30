@@ -6,13 +6,15 @@ const scenes = new Set([
   'newspaper', 'photo-wall', 'fireworks', 'double-helix', 'golden-fan', 'original',
 ])
 const enums = {
+  wallScene: ['globe', 'film', 'lantern', 'galaxy', 'photo'],
+  wallSpeed: ['slow', 'normal', 'fast'],
   idleLayout: ['sphere', 'helix', 'grid', 'table'],
   prizeDock: ['bottom', 'left', 'top'],
   actionDock: ['bottom', 'with-prizes'],
   titleAlign: ['center', 'left', 'hidden'],
   backdropStars: ['auto', 'on', 'off'],
 }
-const flags = ['autoShowcase', 'focusMode', 'idleSway']
+const flags = ['autoShowcase', 'focusMode', 'idleSway', 'wallRotate']
 
 // 删除奖项、复制活动时只保留仍有对应奖项的场景。复制时按原奖项 ID 映射到新 ID。
 export function remapScenes(appearance, prizes, sourcePrizes = prizes) {
@@ -51,6 +53,10 @@ export function validateAppearance(input, event, directory) {
     if (input[key] === undefined) continue
     check(typeof input[key] === 'boolean', '无效的舞台动效选项')
     style[key] = input[key]
+  }
+  if (input.wallYear !== undefined) {
+    check(typeof input.wallYear === 'string' && /^(?:\d{4})?$/.test(input.wallYear), '签到墙年份请填写四位数字或留空')
+    style.wallYear = input.wallYear
   }
   if (input.logo !== undefined && input.logo !== previous.logo) style.logo = image(directory, input.logo)
   for(const slot of ['background','video','warmup','soundtrack','finale']){

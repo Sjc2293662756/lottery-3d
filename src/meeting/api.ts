@@ -1,9 +1,11 @@
+import type { WallOptions } from './wall-scenes'
+
 export interface Activity {
   code?: string
   status?: string
   mode?: string
   version?: number
-  appearance?: { logo?: string; background?:string; warmup?:string; video?:string; logoWall?:boolean }
+  appearance?: WallOptions & { logo?: string; background?:string; warmup?:string; video?:string; logoWall?:boolean }
   id: string
   title: string
   locked: number

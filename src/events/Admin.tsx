@@ -8,6 +8,7 @@ import {AwardReport,Backup,ExtraDraw,Password,TicketRecovery} from './Operations
 import Control from './Control'
 import {Materials} from './Materials'
 import Appearance from './Appearance'
+import { previewWall } from '../meeting/wall-scenes'
 import { api,changeFor,statusNames,awardNames,roleNames,localTime,errorOf,parseFile,download,compress } from './client'
 import type { Activity, Award, Dashboard,Listing, Person,Prize } from './client'
 import './admin.scss'
@@ -264,7 +265,7 @@ function DashboardApp(){
               {owner && e.paired && <button onClick={()=>{if(confirm('确认原设备已停止且已备份？撤销后原设备将失去发布权限。'))void run(async()=>{await change('revoke');setPair('')})}}>撤销设备</button>}</div>
             {pair && !e.paired && <strong className="paircode">{pair}</strong>}
             <p>已绑定的抽奖进度换机前必须备份。请勿在抽奖中途直接关闭原展示窗。</p>
-            <div className="actions"><External href="/screen/demo">模拟签到</External><External href={'/screen/'+e.id+'?mode=rehearsal'}>独立彩排</External></div>
+            <div className="actions"><External href={previewWall(e.title,e.appearance)}>模拟签到</External><External href={'/screen/'+e.id+'?mode=rehearsal'}>独立彩排</External></div>
             </section><Appearance key={e.styleVersion} e={e} canEdit={owner} busy={busy} submit={b=>void run(()=>change('appearance',b),'已发布，大屏将在待机或揭晓后自动更新')} error={setFailure}/></div>}
           {active==='awards' && <>
             <section className="box"><div className="row"><h2>奖品核销</h2>

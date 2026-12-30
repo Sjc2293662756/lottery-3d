@@ -17,15 +17,20 @@ test('后台场景按活动和奖项 ID 隔离，支持复制、重排、移除�
   const [a, b] = e.prizes
   const body = { styleVersion: e.styleVersion, theme: 'festive', music: 'auto', sceneId: 'lantern', sceneByPrize: { [b.id]: 'newspaper' } }
   await client()(path+'/appearance', body, 401)
+  const wall = {wallScene:'photo', wallYear:'2031', wallSpeed:'fast', wallRotate:true}
+  for (const invalid of [{wallScene:'unknown'}, {wallYear:2027}, {wallYear:'27'}, {wallSpeed:'rush'}, {wallRotate:'0'}]) {
+    await admin(path+'/appearance', {...body,...invalid}, 400)
+  }
   await admin(path+'/appearance', { ...body, sceneId: 'missing' }, 400)
   await admin(path+'/appearance', { ...body, sceneByPrize: { [b.id]: 'missing' } }, 400)
   await admin(path+'/appearance', { ...body, sceneByPrize: { unknown: 'lantern' } }, 409)
-  await admin(path+'/appearance', body)
+  await admin(path+'/appearance', {...body,...wall})
   await admin(path+'/appearance', body, 409)
   const saved = await read()
   assert.equal(saved.version, e.version)
   assert.equal(saved.rosterVersion, e.rosterVersion)
   assert.equal(saved.appearance.sceneId, 'lantern')
+  for(const [key,value] of Object.entries(wall)) assert.equal(saved.appearance[key], value)
   assert.deepEqual(saved.appearance.sceneByPrize, body.sceneByPrize)
   await admin(path+'/configure', { version: saved.version, title: e.title, prizes: [b, a] })
   const ordered = await read()
@@ -33,6 +38,7 @@ test('后台场景按活动和奖项 ID 隔离，支持复制、重排、移除�
   const copy = await admin('events', { title: '复制测试', source: id })
   const other = (await admin('events/'+copy.id)).event
   assert.notEqual(other.prizes[0].id, b.id)
+  assert.equal(other.appearance.wallScene, 'photo')
   assert.deepEqual(other.appearance.sceneByPrize, { [other.prizes[0].id]: 'newspaper' })
   await admin(path+'/configure', { version: ordered.version, title: e.title, prizes: [a] })
   assert.deepEqual((await read()).appearance.sceneByPrize, {})

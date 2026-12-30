@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Check, MonitorPlay } from 'lucide-react'
 import { media } from '../meeting/api'
+import { WallSettings } from './WallSettings'
+import type { WallOptions } from '../meeting/wall-scenes'
 import { THEMES } from '../views/lottery/core/lottery-theme'
 import { MUSIC_PRESETS } from '../views/lottery/core/music-presets'
 import ScenePreview from '../views/lottery/components/ScenePreview'
@@ -26,6 +28,10 @@ export default function Appearance({ e, canEdit, busy, submit, error }: Props) {
   const [overrides, setOverrides] = useState(look.sceneByPrize ?? {})
   const [scope, setScope] = useState('')
   const [dirty, setDirty] = useState(false)
+  const [wall, setWall] = useState<WallOptions>({
+    wallScene: look.wallScene ?? 'globe', wallYear: look.wallYear ?? '',
+    wallSpeed: look.wallSpeed ?? 'normal', wallRotate: look.wallRotate ?? false,
+  })
   const readOnly = !canEdit || e.status === 'archived'
   const prize = e.prizes.find(p => p.id === scope)
   const selected = prize && overrides[scope] || scene
@@ -46,11 +52,13 @@ export default function Appearance({ e, canEdit, busy, submit, error }: Props) {
     if (readOnly || busy || converting) return
     const values = new FormData(ev.currentTarget)
     submit({
-      ...Object.fromEntries(values), logo, sceneId: scene, sceneByPrize: overrides,
+      ...Object.fromEntries(values), ...wall, logo, sceneId: scene, sceneByPrize: overrides,
       logoWall: values.has('logoWall'),
       focusMode: values.has('focusMode'), idleSway: values.has('idleSway'), autoShowcase: values.has('autoShowcase'),
     })
   }}>
+    <WallSettings event={e} value={wall} readOnly={readOnly} busy={busy || converting}
+      onChange={options => { setWall(options); setDirty(true) }}/>
     <section className="box scene-settings">
       <div className="row">
         <h2><MonitorPlay/> 抽奖场景</h2>

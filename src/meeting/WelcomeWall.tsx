@@ -1,11 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { eventsMode, meetingId, media, query, request, RequestError, route } from './api'
 import type { Activity, Guest } from './api'
 import { mountGlobe } from './globe'
+import { mountArt } from './art-player'
+import { wallScene, wallScenes, type WallScene } from './wall-scenes'
+import { sampleAvatar } from './wall-samples'
 import { generateAvatarFor } from '../views/lottery/core/avatar-styles'
 import './wall.scss'
+import './art-wall.scss'
 import { connectDisplay } from '../events/remote'
 
 interface WallState {
@@ -16,9 +20,20 @@ interface WallState {
   reset?: boolean
 }
 
-const demo = query.get('demo') === '1' || (eventsMode && meetingId === 'demo')
+const demo = eventsMode ? meetingId === 'demo' : query.get('demo') === '1'
 const samples = ['林晓', '方晴', '周远', '梁星', '程锦', '江晨', '宋悦', '吴帆', '余果', '罗宁', '沈佳', '杨博', '季欣', '陈飞', '苏静', '秦宇', '丁昊', '陆敏', '魏哲', '徐思', '温雯', '王明', '郑慧', '许伟', '张宇', '唐君', '刘冬', '顾遥', '韩安', '何风', '高洋', '齐一', '朱桐', '白雪', '夏雨', '彭华', '姚梦', '马畅', '郭凡', '于乐', '赵莉', '邵阳', '叶蓝', '萧辰', '李畅', '胡嘉', '楚凡', '孟楠', '范小春', '严钧', '黄瑞', '杜华', '蔡珊', '金鑫', '贺杰', '冯爽', '田园', '曾曦', '闫蕊', '蒋月', '张灿', '孙欢', '石露', '易青', '潘宇', '钟凯']
-const demoEvent = { title: '元旦年会', locked: 0, id: 'preview', revision: 0 }
+const demoYear = query.get('year') || ''
+const demoSpeed = query.get('speed')
+const demoEvent: Activity = {
+  title: new URLSearchParams(location.hash.slice(1)).get('title')?.trim().slice(0, 50) || '年度盛典',
+  locked: 0, id: 'preview', revision: 0,
+  appearance: {
+    wallScene: wallScene(query.get('scene')).id,
+    wallYear: /^\d{4}$/.test(demoYear) ? demoYear : '',
+    wallSpeed: demoSpeed === 'fast' || demoSpeed === 'slow' ? demoSpeed : 'normal',
+    wallRotate: query.get('rotate') === '1',
+  },
+}
 function useWall() {
   const [state, setState] = useState<WallState | undefined>(() => demo
     ? { event: demoEvent, people: [], count: 0, wishes: [] }
@@ -33,11 +48,13 @@ function useWall() {
     let version = 0
     // 演示只在本页内存中生成，既不拉取真实名单也不提交签到。
     function preview() {
-      const count = people.length === samples.length ? 0 : !people.length ? 1 : people.length === 1 ? 60 : people.length + 1
+      const count = eventsMode ? (!people.length || people.length === samples.length ? 36 : people.length + (people.length === 39 ? 8 : 1))
+        : people.length === samples.length ? 0 : !people.length ? 1 : people.length === 1 ? 60 : people.length + 1
       people = samples.slice(0, count).map((name, i) => people[i] ?? ({
-        num: i + 1, name, avatar: generateAvatarFor(name, 'fun-emoji'),
+        num: i + 1, name, avatar: eventsMode ? sampleAvatar(i) : generateAvatarFor(name, 'fun-emoji'),
       }))
-      setState({ event: demoEvent, people, count, wishes: count ? [{ name: '林晓', num: 1, wish: '新年快乐，愿大家万事顺意！' }] : [] })
+      if (eventsMode && count === 36) version++
+      setState({ event: { ...demoEvent, version }, people, count, wishes: count ? [{ name: '林晓', num: 1, wish: '新年快乐，愿大家万事顺意！' }] : [] })
       timer = window.setTimeout(preview, count === samples.length ? 8000 : 3900)
     }
     async function poll() {
@@ -72,35 +89,64 @@ function useWall() {
       if (!done) timer = window.setTimeout(poll, 1500)
     }
     if (demo) {
-      timer = window.setTimeout(preview, 2800)
+      if (eventsMode) preview()
+      else timer = window.setTimeout(preview, 2800)
     } else void poll()
     return () => { done = true; clearTimeout(timer) }
   }, [])
   return { state, error, login }
 }
 
-function Sky({ people,logo }: { people: Guest[];logo?:string }) {
+function Sky({ people, event, scene, nextScene }: {
+  people: Guest[]; event: Activity; scene: WallScene; nextScene: () => void
+}) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const globe = useRef<ReturnType<typeof mountGlobe> | null>(null)
+  const player = useRef<ReturnType<typeof mountGlobe> | ReturnType<typeof mountArt> | null>(null)
+  const residents = useRef<Guest[] | null>(null)
+  const look = event.appearance
+  const logo = look?.logo && (scene !== 'globe' || look.logoWall) ? media(event.id, look.logo) : undefined
   const [featured, setFeatured] = useState<Guest[]>([])
   useEffect(() => {
-    const instance = mountGlobe(canvas.current!, setFeatured)
-    globe.current = instance
+    const instance = scene === 'globe' ? mountGlobe(canvas.current!, setFeatured) : mountArt(canvas.current!, scene, setFeatured)
+    player.current = instance
+    if (residents.current) instance.update(residents.current)
+    return () => {
+      // 换景时只把已展示过的人当作历史签到，未播完的队列留给下一场景。
+      residents.current = residents.current?.slice(0, instance.stats().people - instance.stats().queue) ?? null
+      instance.destroy()
+    }
+  }, [scene])
+  useEffect(() => {
+    player.current?.update(people)
+    residents.current = people
+  }, [people, scene])
+  useEffect(() => player.current?.logo(logo),[logo, scene])
+  useEffect(() => {
+    const pace = look?.wallSpeed === 'fast' ? 1.55 : look?.wallSpeed === 'slow' ? .75 : 1
+    player.current?.configure(pace, event.title, look?.wallYear || '')
+  }, [scene, event.title, look?.wallYear, look?.wallSpeed])
+  useEffect(() => {
+    if (!look?.wallRotate || event.locked) return
+    const start = Date.now()
+    const timer = window.setInterval(() => {
+      if (!document.hidden && Date.now() - start >= 30000 && !player.current?.stats().queue) nextScene()
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [scene, look?.wallRotate, event.locked, nextScene])
+  useEffect(() => {
     const off=eventsMode && !demo ? connectDisplay(meetingId,()=>({
-      phase:'wall',stamp:'wall',title:'嘉宾签到',...instance.stats(),remaining:instance.stats().people,winners:0,
+      phase:'wall',stamp:'wall',title:'嘉宾签到',...player.current!.stats(),remaining:player.current!.stats().people,winners:0,
     }),async cmd=>{
       if(cmd.action!=='skipQueue')return false
-      instance.skip()
+      player.current!.skip()
       return true
     }):undefined
-    return () => {off?.();instance.destroy()}
+    return off
   }, [])
-  useEffect(() => globe.current?.update(people), [people])
-  useEffect(() => globe.current?.logo(logo),[logo])
   const names = featured.map(p => p.name).join('、')
   return <div className="sky">
-    <canvas ref={canvas} aria-label={'签到头像球，共 ' + people.length + ' 人'} data-count={people.length} />
-    {!people.length && <div className="empty-globe"><span>✦</span><strong>欢迎入场</strong><small>扫码点亮你的星光</small></div>}
+    <canvas key={scene} ref={canvas} aria-label={wallScene(scene).name + '，共 ' + people.length + ' 人'} data-count={people.length} />
+    {scene === 'globe' && !people.length && <div className="empty-globe"><span>✦</span><strong>欢迎入场</strong><small>扫码点亮你的星光</small></div>}
     <div className="entrance" aria-live="polite">
       {!!featured.length && <div key={featured[0].num} className={names.length > 18 ? 'long' : ''}>欢迎 <b>{names}</b> 入场</div>}
     </div>
@@ -121,7 +167,14 @@ function Ribbons() {
 function Show({ state, error }: { state: WallState; error: string }) {
   const { event, people, count, wishes } = state
   const look=event.appearance
-  const canvasPeople = demo && people.length >= 60 ? 'burst' : event.version || 'live'
+  const canvasPeople = demo && !eventsMode && people.length >= 60 ? 'burst' : event.version || 'live'
+  const base = wallScene(look?.wallScene).id
+  const [rotation, setRotation] = useState({ base, offset: 0 })
+  if (rotation.base !== base || (!look?.wallRotate && rotation.offset)) setRotation({base, offset: 0})
+  const offset = rotation.offset
+  const scene = wallScenes[(wallScenes.findIndex(item => item.id === base) + offset) % wallScenes.length].id
+  const nextScene = useCallback(() => setRotation({base, offset: offset + 1}), [base, offset])
+  const art = scene !== 'globe'
   const closed = ['finished','archived'].includes(event.status || '')
   const hideCode = demo || event.mode === 'import' || event.status==='draft' || closed
   useEffect(() => {
@@ -129,17 +182,18 @@ function Show({ state, error }: { state: WallState; error: string }) {
     const timer = window.setTimeout(() => location.replace(route('draw', event.id) + '&from=wall'), 3500)
     return () => clearTimeout(timer)
   }, [event.locked, event.id, error, closed])
-  return <main className={'wall' + (event.locked ? ' closing' : '')}>
+  return <main data-wall={scene} className={'wall' + (art ? ' art-wall' : '') + (event.locked ? ' closing' : '')}>
     {look?.background && <img className="wall-media" src={media(event.id,look.background)} alt=""/>}
     {look?.video && <video className="wall-media" autoPlay muted playsInline loop src={media(event.id,look.video)}/>}
     {look?.warmup && <audio className="warmup" controls loop src={media(event.id,look.warmup)}/>}
-    <Ribbons />
+    {!art && <Ribbons />}
+    <div className="wall-frame">
     <div className="stage">
       <header>
-        <div className="wall-caption">{event.appearance?.logo && <img height="36" src={media(event.id,event.appearance.logo)} alt="" />}{demo ? '入场演示 · 模拟数据' : '嘉 宾 签 到'}</div>
+        <div className="wall-caption">{event.appearance?.logo && <img height="36" src={media(event.id,event.appearance.logo)} alt="" />}{look?.wallYear && <span>{look.wallYear}</span>}{demo ? '入场演示 · 模拟数据' : '嘉 宾 签 到'}</div>
         <h1 style={{ fontSize: event.title.length > 12 ? 'clamp(20px, 3vw, 48px)' : undefined }}>{event.title}</h1>
       </header>
-      <Sky key={canvasPeople} people={people} logo={look?.logoWall && look.logo ? media(event.id,look.logo) : undefined}/>
+      <Sky key={canvasPeople} people={people} event={event} scene={scene} nextScene={nextScene}/>
     </div>
     <aside>
       <div className="tally"><strong>{count}</strong><span>位嘉宾已签到</span></div>
@@ -154,6 +208,7 @@ function Show({ state, error }: { state: WallState; error: string }) {
       {!!event.locked && !closed && <a href={route('draw', event.id) + '&from=wall'}>进入抽奖舞台 →</a>}
       {error && <p role="alert">{error}</p>}
     </aside>
+    </div>
     <div className="marquee"><div>{wishes.map(p => <span key={p.num}>{p.name}　✦　{p.wish}</span>)}</div></div>
   </main>
 }

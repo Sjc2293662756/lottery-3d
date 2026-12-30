@@ -55,6 +55,7 @@ export function mountGlobe(canvas: HTMLCanvasElement, announce: (people: Guest[]
   let batch: Portrait[] = []
   let arrival = 0
   let speed = 1
+  let pace = 1
   let elapsed = 0, last = 0, frame = 0
   let announced = false
   const sparks = Array.from({ length: 440 }, (_, i) => ({
@@ -170,7 +171,7 @@ export function mountGlobe(canvas: HTMLCanvasElement, announce: (people: Guest[]
     const t = reduce.matches ? 0 : elapsed
     if (!batch.length && queue.length) {
       // 高峰期分两排亮相，所有头像按签到顺序加入球面。
-      speed = queue.length > 9 ? 2.3 : queue.length > 3 ? 1.6 : 1
+      speed = pace * (queue.length > 9 ? 2.3 : queue.length > 3 ? 1.6 : 1)
       batch = queue.splice(0, queue.length>12 ? 8 : 3).map(portrait)
       arrival = elapsed
       announce(batch.map(item => item.guest))
@@ -235,6 +236,7 @@ export function mountGlobe(canvas: HTMLCanvasElement, announce: (people: Guest[]
   }
   frame = requestAnimationFrame(animate)
   return {
+    configure(rate: number) { pace = rate },
     logo(url?:string){
       logo=[]
       if(!url)return
